@@ -876,7 +876,7 @@ def is_admin():
 
 
 def fetch_url_text(url, timeout=15):
-    req = urllib.request.Request(url, headers={"User-Agent": "ModernChipGenius/7.9"})
+    req = urllib.request.Request(url, headers={"User-Agent": "ModernChipGenius/8.0"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.read().decode("utf-8", errors="replace")
 
@@ -1642,7 +1642,7 @@ class ModernChipGenius:
     def __init__(self, root):
         self.root = root
         badge = "[Администратор]" if is_admin() else "[Обычный режим]"
-        self.root.title(f"Modern ChipGenius v7.9 {badge}")
+        self.root.title(f"Modern ChipGenius v8.0 {badge}")
         self.root.geometry("1200x900")
         self.root.minsize(1000, 700)
         self.db = self.load_db()
@@ -1658,8 +1658,8 @@ class ModernChipGenius:
         self.watcher = UsbWatcher(self.watch_queue)
         self.watcher.start()
         self.poll_watch_queue()
-        self.scan()
-        self.auto_check_updates()
+        self.safe_scan()
+        self.safe_auto_updates()
 
     # ---------- База ----------
 
@@ -1684,7 +1684,10 @@ class ModernChipGenius:
                 json.dump(db, f, ensure_ascii=False, indent=2)
         except Exception:
             pass
-        self.root.after(0, self.refresh_db_status)
+        try:
+            self.root.after(0, self.refresh_db_status)
+        except Exception:
+            pass
 
     def db_age_days(self):
         ts = self.db.get("updated_at", 0)
@@ -1713,6 +1716,20 @@ class ModernChipGenius:
         if cap:
             self.journal_write(f"Захваченные команды загружены из базы: {len(cap)} привязок")
 
+    # ---------- Защищённый старт ----------
+
+    def safe_scan(self):
+        try:
+            self.scan()
+        except Exception as e:
+            self.journal_write(f"Ошибка первичного сканирования: {e}")
+
+    def safe_auto_updates(self):
+        try:
+            self.auto_check_updates()
+        except Exception as e:
+            self.journal_write(f"Автопроверка базы пропущена: {e}")
+
     # ---------- Обновление базы ----------
 
     def auto_check_updates(self):
@@ -1721,7 +1738,8 @@ class ModernChipGenius:
             self.update_db_online(silent=True)
 
     def update_db_online(self, silent=False):
-        self.btn_upd.config(state=tk.DISABLED, text="Загрузка...")
+        if hasattr(self, "btn_upd"):
+            self.btn_upd.config(state=tk.DISABLED, text="Загрузка...")
         threading.Thread(target=self._download_worker, args=(silent,), daemon=True).start()
 
     def _download_worker(self, silent):
@@ -1779,7 +1797,8 @@ class ModernChipGenius:
         self.root.after(0, lambda: self._update_done(report, silent))
 
     def _update_done(self, report, silent):
-        self.btn_upd.config(state=tk.NORMAL, text="Обновить базу")
+        if hasattr(self, "btn_upd"):
+            self.btn_upd.config(state=tk.NORMAL, text="Обновить базу")
         self.refresh_db_status()
         self.scan()
         if silent:
@@ -1806,8 +1825,11 @@ class ModernChipGenius:
 
     def journal_write(self, line):
         ts = time.strftime("%H:%M:%S")
-        self.journal.insert(tk.END, f"[{ts}] {line}\n")
-        self.journal.see(tk.END)
+        try:
+            self.journal.insert(tk.END, f"[{ts}] {line}\n")
+            self.journal.see(tk.END)
+        except Exception:
+            pass
         try:
             with open(LOG_FILENAME, "a", encoding="utf-8") as f:
                 f.write(time.strftime("[%Y-%m-%d %H:%M:%S] ") + line + "\n")
@@ -1828,7 +1850,7 @@ class ModernChipGenius:
             pass
         if need_scan and not self.scanning:
             self.save_db(self.db)
-            self.scan()
+            self.safe_scan()
         self.root.after(300, self.poll_watch_queue)
 
     # ---------- Захват вендорных команд ----------
@@ -1975,7 +1997,7 @@ class ModernChipGenius:
         }
         try:
             self.save_db(self.db)
-            self.scan()
+            self.safe_scan()
             messagebox.showinfo("Запомнено",
                                 f"Сохранено для устройства «{serial}».\n"
                                 f"Теперь каждая флешка хранится отдельно.")
@@ -2003,7 +2025,7 @@ class ModernChipGenius:
             return
         del learned[target]
         self.save_db(self.db)
-        self.scan()
+        self.safe_scan()
         self.journal_write(f"Удалена запись: {target}")
 
     # ---------- Маркировка чипов ----------
@@ -2211,9 +2233,11 @@ class ModernChipGenius:
                 ("Забыть устройство", self.forget_device),
                 ("Маркировка чипов", self.show_marking_guide),
                 ("Захват команд", self.capture_commands),
-                ("Открыть прошивку", self.open_firmware),
-                ("Обновить базу", lambda: self.update_db_online(silent=False))):
+                ("Открыть прошивку", self.open_firmware)):
             ttk.Button(btns2, text=text, style="Tool.TButton", command=cmd).pack(side=tk.LEFT, padx=3)
+        self.btn_upd = ttk.Button(btns2, text="Обновить базу", style="Tool.TButton",
+                                  command=lambda: self.update_db_online(silent=False))
+        self.btn_upd.pack(side=tk.LEFT, padx=3)
 
         pframe = ttk.Frame(self.root, padding=(10, 2))
         pframe.pack(fill=tk.X)
@@ -2264,7 +2288,10 @@ class ModernChipGenius:
         self.refresh_db_status()
 
     def set_statusbar(self, text):
-        self.statusbar.config(text=text)
+        try:
+            self.statusbar.config(text=text)
+        except Exception:
+            pass
 
     # ---------- Сканирование ----------
 
@@ -2330,8 +2357,13 @@ class ModernChipGenius:
                             linked = d
                             d["used"] = True
                             break
-                ll = query_lowlevel(linked["id"], vid, n_db,
-                                    claimed_gb=linked["gb"]) if linked else None
+                ll = None
+                if linked:
+                    try:
+                        ll = query_lowlevel(linked["id"], vid, n_db,
+                                            claimed_gb=linked["gb"])
+                    except Exception as le:
+                        ll = {"error": f"низкоуровневый опрос не прошёл: {le}"}
                 hint = c_db.get(f"{vid}:{pid}", "Не найдено в базе")
                 final_chip = f"{ll['chip']} ({hint})" if (ll and ll.get("chip")) else hint
                 tool, tool_src = recommend_mptool(vid, final_chip, pid)
