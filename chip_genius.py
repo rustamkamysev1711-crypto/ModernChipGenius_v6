@@ -108,6 +108,10 @@ CHIP_TOOLS_DB = {
     # Maxio
     "MAS0902": "Maxio MPTool (USB-MP)",
     "MAS1102": "Maxio MPTool (USB-MP)",
+    # FirstChip / Yisheng
+    "FC1178": "FirstChip U3 MpTool v3.31+ (настройте Flash ID и режим, затем Format)",
+    "FC1179": "FirstChip U3 MpTool v3.31.24+ (сборка по тегу конфигурации вида FC3379)",
+    "FC3379": "FirstChip U3 MpTool (готовая конфигурация)",
     # Realtek
     "RTL9210": "Realtek MPTool / RTL9210B Firmware Updater (бридж NVMe/SATA)",
     "RTS5116": "Realtek MPTool (картридеры/флеш)",
@@ -148,6 +152,8 @@ PID_TOOLS_DB = {
     "0781:5581": "SanDisk Ultra/Extreme (Phison): MPALL / ST-Tool",
     "8564:1000": "Transcend JetFlash: внутри Phison/SMI — смотрите тег чипа",
     "05DC:A800": "Lexar: чаще Phison — MPALL по тегу контроллера",
+    "346D:5678": "FirstChip U3 MpTool v3.31+ (FC1178/FC1179): настройте Flash ID и режим, "
+                 "затем Format — тег конфигурации вида FC3379 указывает на готовую сборку",
 }
 
 VID_TOOLS_DB = {
@@ -173,6 +179,7 @@ VID_TOOLS_DB = {
     "2109": "VIA Labs: VL71x FW Update Tool (хабы и бриджи)",
     "0BC2": "Seagate: бридж ASMedia/JMicron — обновление прошивки бокса",
     "1058": "Western Digital: готовый диск — перепрошиванию утилитами не подлежит",
+    "346D": "FirstChip/Yisheng: U3 MpTool (FC1178/FC1179, YS-серия) — сборка по тегу конфигурации",
 }
 
 SEARCH_HINT = "Где взять: usbdev.ru (раздел «Файлы»), flashboot.ru — поиск по VID/PID или тегу контроллера"
@@ -220,6 +227,10 @@ FIRMWARE_LINKS_DB = {
     "Innostor": [
         ("usbdev.ru — файлы Innostor", "https://www.usbdev.ru/files/innostor/"),
     ],
+    "FirstChip / Yisheng": [
+        ("usbdev.ru — поиск по FirstChip", "https://www.usbdev.ru/?s=firstchip"),
+        ("usbdev.ru — поиск по FC1178", "https://www.usbdev.ru/?s=FC1178"),
+    ],
     "USBest/OTi (UT165)": [
         ("usbdev.ru — поиск по UT165", "https://www.usbdev.ru/?s=UT165"),
     ],
@@ -266,6 +277,7 @@ VID_FAMILIES = {
     "0DD8": "Netac", "3538": "Sony", "1005": "Apacer",
     "2109": "VIA Labs (хабы/бриджи)", "0BC2": "Seagate (бридж)",
     "1058": "Western Digital", "0930": "Toshiba",
+    "346D": "FirstChip / Yisheng (FC1178/FC1179, YS-серия)",
 }
 GENERIC_STRINGS = ("GENERIC", "MASS STORAGE", "USB FLASH", "FLASH DISK", "USB DISK")
 
@@ -301,7 +313,7 @@ MARKING_GUIDE = {
                       "PS2251-07, PS2251-67, PS2251-09, PS2307 (самая длинная строка, начинается с PS). "
                       "Kingston ставит SC-кодировку: SCxxxx.",
         "nand": "Крупный чип с маркировкой TH58TExx (Kioxia), K9Axxx (Samsung), H27Uxxx (Hynix), "
-                "29Fxxx (Intel/Spectek), FGBxxx (YMTC).",
+                "29Fxxx (Intel/Spectek), FGBxxx (YMTC), H25QFT (XMC/YMTC).",
         "action": "Введите парт-номер кнопкой «Запомнить устройство». Утилита — MPALL или ST-Tool; "
                   "конкретная сборка подбирается по тегу контроллера (виден в MPALL после подключения).",
     },
@@ -317,6 +329,14 @@ MARKING_GUIDE = {
         "controller": "Маркировка вида SM3257ENLT, SM3267AB, SM3281AB (начинается с SM32/SM32xx).",
         "nand": "Hynix H27U..., Samsung K9..., Kioxia TH58..., Micron MT29F...",
         "action": "Утилита — SMI MPTool; версия по точной маркировке (ENLT/ENAA и т.п.).",
+    },
+    "FirstChip / Yisheng": {
+        "controller": "Маркировка FC1178, FC1179, YS9083 (начинается с FC11 или YS90). Утилита — "
+                      "U3 MpTool: подключите флешку, порт покажет тег конфигурации вида FC3379 — "
+                      "по нему подбирается прошивка.",
+        "nand": "Часто XMC/YMTC: H25QFT..., H25QEZ...; также H27U..., TH58..., MT29F...",
+        "action": "Утилита — FirstChip U3 MpTool v3.31+: в Setting укажите Flash ID памяти и режим, "
+                  "затем Format. Если не принимает — ищите сборку по тегу конфигурации.",
     },
     "Chipsbank": {
         "controller": "Маркировка вида CBM2099, CBM209X, CTxxxx (начинается с CBM или CT).",
@@ -431,6 +451,12 @@ CHIP_INFO_DB = {
         "controller_vendor": "Silicon Motion (SMI)",
         "controller_part": "SM3255AA / SM3257ENLT [ISP/Boot Mode]",
         "fw": "Boot",
+    },
+    # ---- FirstChip / Yisheng ----
+    "346D:5678": {
+        "controller_vendor": "FirstChip / Yisheng",
+        "controller_part": "FC1178/FC1179 (U3-серия) — тег чипа памяти см. в U3 MpTool",
+        "fw": "FC",
     },
     # ---- Бренды с чужими контроллерами ----
     "0951:1600": {
@@ -552,6 +578,16 @@ FLASH_ID_DB = {
             ("8984643CA500", "----------"),
         ],
     },
+    "AD5E2822": {
+        "maker": "XMC (YMTC)",
+        "part": "H25QFT8A1A",
+        "cell": "TLC",
+        "layout": "CE-1/Single Channel [2W, 1.8V]",
+        "capacity": "64GB",
+        "possible": [
+            ("[1CE]H25QFT8A1A", "x 1 pcs/Channel x 1 Channel (FC3379[2])"),
+        ],
+    },
 }
 
 DEFAULT_DATABASE = {
@@ -579,6 +615,7 @@ DEFAULT_DATABASE = {
         "0BC2": "Seagate Technology LLC",
         "1058": "Western Digital Technologies",
         "0930": "Toshiba Corporation",
+        "346D": "FirstChip / Yisheng (сборные флешки)",
     },
     "controllers": {
         "13FE:3200": "Phison PS2231 / PS2251 (старая серия, USB 2.0)",
@@ -597,6 +634,7 @@ DEFAULT_DATABASE = {
         "058F:6362": "Alcor Boot Mode (AU6989)",
         "058F:6391": "Alcor AU6999",
         "058F:1234": "Alcor SC908SN / AU6989SN (Generic USB Flash Disk, сборные флешки)",
+        "346D:5678": "FirstChip FC1178/FC1179 и YS-серия (VendorC ProductCode, сборные флешки)",
         "1307:1169": "USBest UT165 (старые дешёвые флешки)",
         "0D49:8211": "Skymedi SK6211 / SK6281 (сборные флешки)",
         "0781:5567": "SanDisk Cruzer Blade (SMI SM3257ENLT)",
@@ -611,14 +649,14 @@ DEFAULT_DATABASE = {
     },
     "nand_vendors": {
         "98": "Kioxia (Toshiba)",
-        "AD": "SK Hynix",
+        "AD": "SK Hynix / XMC (YMTC, совместимые ID H25Q...)",
         "EC": "Samsung",
         "45": "SanDisk / Western Digital",
         "2C": "Micron Technology",
         "89": "Intel",
         "C2": "Macronix",
         "01": "AMD / Spansion",
-        "EF": "Sanyo",
+        "EF": "Winbond / Sanyo (SPI NOR)",
         "92": "Fujitsu",
         "04": "Fujitsu",
         "86": "ST Microelectronics",
@@ -726,9 +764,42 @@ def flash_extra_blocks(fid_key):
     return blocks
 
 
+# ---------- Маркеры производителей в INQUIRY (метод ChipGenius) ----------
+
+INQ_MARKERS = [
+    (b"PMAP", "Phison"),
+    (b"USBEST", "USBest"),
+    (b"UT165", "USBest"),
+    (b"SM325", "Silicon Motion (SMI)"),
+    (b"SM326", "Silicon Motion (SMI)"),
+    (b"SM328", "Silicon Motion (SMI)"),
+    (b"ALCOR", "Alcor Micro"),
+    (b"AU68", "Alcor Micro"),
+    (b"CHIPSBNK", "Chipsbank"),
+    (b"CBM2", "Chipsbank"),
+    (b"IS90", "Innostor"),
+    (b"IS91", "Innostor"),
+    (b"YS90", "FirstChip / Yisheng"),
+    (b"FC11", "FirstChip / Yisheng"),
+    (b"SK62", "Skymedi"),
+]
+
+
+def detect_family_by_inquiry(inq):
+    """Ищет маркер производителя в ответе INQUIRY — независимо от VID на флешке."""
+    if not inq:
+        return None
+    blob = inq[8:96].upper()
+    for marker, fam in INQ_MARKERS:
+        if marker in blob:
+            return fam
+    return None
+
+
 # ---------- Низкоуровневый доступ ----------
 
 RAW_PATH_PREFIX = "\\\\.\\"
+
 
 GENERIC_READ = 0x80000000
 GENERIC_WRITE = 0x40000000
@@ -741,7 +812,7 @@ IOCTL_SCSI_PASS_THROUGH_DIRECT = 0x4D014
 SCSI_IOCTL_DATA_IN = 1
 IOCTL_DISK_GET_LENGTH_INFO = 0x0007405C
 
-# Max Current через SetupAPI: без pyusb и libusb
+# Declared Power через SetupAPI: без pyusb и libusb
 CM_DRP_ADDRESS = 0x19
 GUID_DEVINTERFACE_USB_HUB = "f18a0e88-c30c-11d0-8b2b-00aa003026a4"
 IOCTL_USB_GET_DESCRIPTOR_FROM_NODE_CONNECTION = 0x00220034
@@ -788,7 +859,7 @@ def is_admin():
 
 
 def fetch_url_text(url, timeout=15):
-    req = urllib.request.Request(url, headers={"User-Agent": "ModernChipGenius/7.3"})
+    req = urllib.request.Request(url, headers={"User-Agent": "ModernChipGenius/7.5"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.read().decode("utf-8", errors="replace")
 
@@ -851,7 +922,7 @@ def read_capacity(handle):
     return last_lba, block_size
 
 
-# ---------- Max Current: дескриптор конфигурации через SetupAPI ----------
+# ---------- Declared Power: дескриптор конфигурации через SetupAPI ----------
 
 def _cm_get_address(devinst):
     cfg = ctypes.windll.cfgmgr32
@@ -875,23 +946,20 @@ def _cm_get_parent_device_id(devinst):
 
 
 def get_max_current_ma(vid, pid, did=None):
-    """Ток из дескриптора конфигурации USB (bMaxPower x 2 мА для USB 2.0, x 8 для USB 3.0+)."""
+    """Declared Power из дескриптора конфигурации USB (bMaxPower x 2 мА для USB 2.0, x 8 для 3.x).
+
+    Порт на хабе ищется двумя способами: сначала свойство Address, затем перебор портов
+    с проверкой VID:PID по дескриптору устройства — это надёжнее реестра.
+    """
+    if not did:
+        return None
     cfg = ctypes.windll.cfgmgr32
     kernel32 = ctypes.windll.kernel32
     devinst = ctypes.c_ulong(0)
-    if not did:
-        return None
     if cfg.CM_Locate_DevNodeW(ctypes.byref(devinst), did, 0) != 0:
         return None
 
     port = _cm_get_address(devinst)
-    if not port:
-        m = re.search(r"&([0-9]+)$", did)
-        if m:
-            port = int(m.group(1))
-        else:
-            return None
-
     hub_id = _cm_get_parent_device_id(devinst)
     if not hub_id:
         return None
@@ -905,9 +973,9 @@ def get_max_current_ma(vid, pid, did=None):
     if hub in (INVALID_HANDLE_VALUE, 0xFFFFFFFFFFFFFFFF):
         return None
     try:
-        def get_desc(wvalue, length):
+        def get_desc(portn, wvalue, length):
             req = ctypes.create_string_buffer(12 + length)
-            ctypes.memmove(req, ctypes.byref(wintypes.DWORD(port)), 4)
+            ctypes.memmove(req, ctypes.byref(wintypes.DWORD(portn)), 4)
             setup = bytes([0x80, 0x06, wvalue & 0xFF, (wvalue >> 8) & 0xFF,
                            0x00, 0x00, length & 0xFF, (length >> 8) & 0xFF])
             ctypes.memmove(ctypes.byref(req, 4), setup, 8)
@@ -919,8 +987,24 @@ def get_max_current_ma(vid, pid, did=None):
                 return None
             return req.raw[12:12 + ret.value]
 
-        dev_desc = get_desc(0x0100, 18)
-        cfg_desc = get_desc(0x0200, 64)
+        # Сначала известный порт, затем перебор всех портов хаба (до 32)
+        order = []
+        if port:
+            order.append(port)
+        order += [n for n in range(1, 33) if n != port]
+        vid_i, pid_i = int(vid, 16), int(pid, 16)
+        found_port = None
+        dev_desc = None
+        for p in order:
+            d = get_desc(p, 0x0100, 18)
+            if d and len(d) >= 12:
+                if (d[8] | (d[9] << 8)) == vid_i and (d[10] | (d[11] << 8)) == pid_i:
+                    found_port = p
+                    dev_desc = d
+                    break
+        if found_port is None:
+            return None
+        cfg_desc = get_desc(found_port, 0x0200, 64)
         if not cfg_desc or len(cfg_desc) < 9:
             return None
         mult = 2
@@ -946,6 +1030,7 @@ VENDOR_CDB_POOL = [
     ("Innostor #1", [0xEC, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0,)),
     ("USBest #1", [0x13, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00], (0,)),
     ("Skymedi #1", [0x0D, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00], (0,)),
+    ("FirstChip #1", [0xCF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00], (0,)),
 ]
 
 CHIP_NAME_PATTERNS = [
@@ -957,6 +1042,7 @@ CHIP_NAME_PATTERNS = [
     rb"(UT16[0-9])",
     rb"(SK62[0-9]{2})",
     rb"(MAS[01][0-9]{3})",
+    rb"(FC11[0-9]{2}[A-Z]{0,2}|FC33[0-9]{2})",
 ]
 
 
@@ -1008,6 +1094,8 @@ def probe_vendor_commands(handle, nand_db, prefer_vid=None,
         order.sort(key=lambda x: 0 if x[0].startswith("USBest") else 1)
     elif prefer_vid == "0D49":
         order.sort(key=lambda x: 0 if x[0].startswith("Skymedi") else 1)
+    elif prefer_vid == "346D":
+        order.sort(key=lambda x: 0 if x[0].startswith("FirstChip") else 1)
     for name, cdb, offsets in order:
         raw = send_raw_cdb(handle, cdb, 512, timeout=timeout,
                            retries=retries, retry_delay=retry_delay)
@@ -1150,58 +1238,68 @@ def query_lowlevel(drive_path, vid, nand_db, claimed_gb=None):
         p_id = inq[16:32].decode("ascii", errors="replace").strip()
         p_rev = inq[32:36].decode("ascii", errors="replace").strip()
         vs_bytes = inq[36:56]
+        fam_marker = detect_family_by_inquiry(inq)
         res = {
             "scsi_vendor": v_id, "scsi_product": p_id, "scsi_rev": p_rev,
             "vs_ascii": "".join(chr(b) if 32 <= b <= 126 else "." for b in vs_bytes),
             "chip": None, "flash": None, "fw": None, "dump": None,
             "probe": None, "capacity": None, "real_gb": None,
+            "inq_family": fam_marker,
         }
 
-        if vid in ("13FE", "0951") or "PHISON" in v_id.upper():
-            raw = None
-            for cdb in ([0x06, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01],
-                        [0x06, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02],
-                        [0x06, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01]):
-                raw = send_raw_cdb(handle, cdb, 512, timeout=10, retries=3)
-                if raw:
-                    break
-            if raw:
-                m = re.search(rb"(PS2251-[0-9A-Z]{2}|2251-[0-9A-Z]{2}|230[0-9])", raw)
-                chip_name = m.group(1).decode("ascii") if m else f"Phison (Rev: {p_rev})"
-                if not chip_name.startswith("PS") and chip_name.startswith("22"):
-                    chip_name = "PS" + chip_name
-                mode = "Boot Mode" if (len(raw) > 0xA0 and raw[0xA0] in (0x01, 0xA5)) else "Normal Mode"
-                res["chip"] = f"{chip_name} [{mode}]"
-                res["flash"] = decode_flash_id(raw[0:8], nand_db) or decode_flash_id(raw[0x10:0x18], nand_db)
-                res["fw"] = f"{raw[0x94]:02X}.{raw[0x95]:02X}.{raw[0x96]:02X}" if len(raw) > 0x96 else p_rev
-                res["dump"] = " ".join(f"{b:02X}" for b in raw[:64])
-        elif vid == "090C":
-            raw = send_raw_cdb(handle, [0xF0, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                                        0x00, 0x00, 0x00, 0x01], 512, timeout=10, retries=3)
-            if raw:
-                m = re.search(rb"(SM32[0-9A-Z]{2,6})", raw)
-                res["chip"] = m.group(1).decode("ascii") if m else f"SMI (Rev: {p_rev})"
-                res["flash"] = decode_flash_id(raw[0:8], nand_db)
-                res["dump"] = " ".join(f"{b:02X}" for b in raw[:64])
-        elif vid == "058F":
-            raw = send_raw_cdb(handle, [0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                                        0x01, 0x00, 0x00, 0x00], 512, timeout=10, retries=3)
-            if raw:
-                m = re.search(rb"(AU[0-9]{4}[A-Z]{0,2}|SC90[0-9][A-Z]{0,2})", raw)
-                res["chip"] = m.group(1).decode("ascii") if m else f"Alcor (Rev: {p_rev})"
-                res["flash"] = decode_flash_id(raw[0:8], nand_db) or decode_flash_id(raw[0x10:0x18], nand_db)
-                res["dump"] = " ".join(f"{b:02X}" for b in raw[:64])
+        # Порядок опроса как в ChipGenius: команды по VID, затем по маркеру
+        # из INQUIRY, затем весь пул — контроллер отвечает на «свою» команду.
+        def fam_rank(cmd_name):
+            for fam, prefix in (("Phison", "Phison"), ("Silicon Motion (SMI)", "SMI"),
+                                ("Alcor Micro", "Alcor"), ("Chipsbank", "Chipsbank"),
+                                ("Innostor", "Innostor"), ("USBest", "USBest"),
+                                ("Skymedi", "Skymedi"),
+                                ("FirstChip / Yisheng", "FirstChip")):
+                if fam_marker == fam and cmd_name.startswith(prefix):
+                    return 0  # маркер из INQUIRY — самый надёжный намёк
+            return 1
 
-        if not res.get("flash"):
-            score, chip2, flash2, raw2, src = probe_vendor_commands(handle, nand_db, vid)
-            if flash2:
-                res["flash"] = flash2
-            if not res.get("chip") and chip2:
-                res["chip"] = chip2
-            if raw2 and not res.get("dump"):
-                res["dump"] = " ".join(f"{b:02X}" for b in raw2[:64])
-            if src:
-                res["probe"] = f"ответ получен на команду «{src}» (score {score})"
+        order = list(VENDOR_CDB_POOL)
+        order.sort(key=lambda x: fam_rank(x[0]))
+        if vid in ("13FE", "0951", "05DC"):
+            order.sort(key=lambda x: 0 if x[0].startswith("Phison") else 1)
+        elif vid == "090C":
+            order.sort(key=lambda x: 0 if x[0].startswith("SMI") else 1)
+        elif vid == "058F":
+            order.sort(key=lambda x: 0 if x[0].startswith("Alcor") else 1)
+        elif vid in ("1E3D", "1287"):
+            order.sort(key=lambda x: 0 if x[0].startswith("Chipsbank") else 1)
+        elif vid == "1F75":
+            order.sort(key=lambda x: 0 if x[0].startswith("Innostor") else 1)
+        elif vid == "1307":
+            order.sort(key=lambda x: 0 if x[0].startswith("USBest") else 1)
+        elif vid == "0D49":
+            order.sort(key=lambda x: 0 if x[0].startswith("Skymedi") else 1)
+        elif vid == "346D":
+            order.sort(key=lambda x: 0 if x[0].startswith("FirstChip") else 1)
+
+        best_score = 0
+        for name, cdb, offsets in order:
+            raw = send_raw_cdb(handle, cdb, 512, timeout=10, retries=3)
+            if not raw:
+                continue
+            sc, chip, flash, _ = score_response(raw, nand_db, offsets)
+            if sc <= best_score:
+                continue
+            best_score = sc
+            res["dump"] = " ".join(f"{b:02X}" for b in raw[:64])
+            res["probe"] = f"ответ получен на команду «{name}» (score {sc})"
+            if chip:
+                res["chip"] = chip
+            if flash:
+                res["flash"] = flash
+            # Фирменные поля Phison: версия прошивки и признак Boot Mode
+            if name.startswith("Phison") and len(raw) > 0x96:
+                res["fw"] = f"{raw[0x94]:02X}.{raw[0x95]:02X}.{raw[0x96]:02X}"
+                if len(raw) > 0xA0 and raw[0xA0] in (0x01, 0xA5):
+                    res["chip"] = f"{res['chip'] or 'Phison'} [Boot Mode]"
+            if res["chip"] and res["flash"]:
+                break
 
         rc = read_capacity(handle)
         if rc:
@@ -1315,7 +1413,7 @@ class ModernChipGenius:
     def __init__(self, root):
         self.root = root
         badge = "[Администратор]" if is_admin() else "[Обычный режим]"
-        self.root.title(f"Modern ChipGenius v7.3 {badge}")
+        self.root.title(f"Modern ChipGenius v7.5 {badge}")
         self.root.geometry("980x840")
         self.db = self.load_db()
         self.devices = []
@@ -1828,14 +1926,18 @@ class ModernChipGenius:
 
         mc = d.get("max_current")
         if mc:
-            lines.append(f"Max Current        : {mc} mA")
+            lines.append(f"Declared Power     : {mc} mA")
         else:
-            lines.append("Max Current        : — (хаб не открылся; запустите от Администратора)")
+            lines.append("Declared Power     : — (хаб не открылся; запустите от Администратора)")
 
         if disk:
             lines += [f"Диск               : {disk['model']} ({disk['gb']} GB, разделов: {disk['parts']})",
                       f"Device Revision    : {disk['fw']}"]
         lines.append("-" * 76)
+
+        if (d.get("ll") or {}).get("inq_family"):
+            lines.append(f"Определён по INQUIRY  : {d['ll']['inq_family']} "
+                         f"(маркер контроллера, независимо от VID)")
 
         if ctrl_vendor or ctrl_part:
             lines.append(f"Controller Vendor     : {ctrl_vendor or '—'}")
