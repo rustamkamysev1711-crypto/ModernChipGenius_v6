@@ -14,8 +14,8 @@ jobs:
         with:
           python-version: '3.11'
       - run: pip install wmi pywin32 pyinstaller
-      - run: pyinstaller --noconsole --onefile --uac-admin --collect-all=wmi --hidden-import=win32com --hidden-import=win32timezone --hidden-import=pythoncom --name="ModernChipGenius" chip_genius.py
+      - run: pyinstaller --noconsole --onefile --name="ModernChipGenius_v6.0" chip_genius.py
       - uses: actions/upload-artifact@v4
         with:
-          name: ModernChipGenius-EXE-Fixed
-          path: dist/ModernChipGenius.exe
+          name: ModernChipGenius-v6.0-Windows-x64
+          path: dist/ModernChipGenius_v6.0.exe
