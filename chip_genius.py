@@ -7,7 +7,7 @@ import sys
 import threading
 import time
 import tkinter as tk
-from tkinter import filedialog, messagebox, scrolledtext, ttk
+from tkinter import filedialog, messagebox, scrolledtext, simpledialog, ttk
 import urllib.request
 import wmi
 
@@ -25,8 +25,6 @@ def get_app_dir():
 
 DB_FILENAME = os.path.join(get_app_dir(), "usb_ids.json")
 USB_IDS_URL = "https://usb-ids.gowdy.us/usb.ids"
-# Файл с базой контроллеров лежит в вашем репозитории.
-# Запушили новую версию файла - у всех пользователей база обновилась.
 REMOTE_DB_URL = (
     "https://raw.githubusercontent.com/rustamkamyshev1711-crypto/"
     "ModernChipGenius_v6/main/controllers.json"
@@ -35,7 +33,6 @@ UPDATE_INTERVAL_DAYS = 7
 
 # ---------- Рекомендации утилит прошивания ----------
 
-# Точная привязка: модель контроллера -> конкретная утилита
 CHIP_TOOLS_DB = {
     "PS2251-07": "Phison MPALL v3.72.0B или MPALL_F1 7E_DD 5.03.0A (сборка по тегу контроллера)",
     "PS2251-09": "Phison ST-Tool v3.80+ / UPtool v2.093",
@@ -52,28 +49,29 @@ CHIP_TOOLS_DB = {
     "SM3267": "SMI MPTool V2.5.62+ / Dyna MPTool",
     "SM3268": "SMI MPTool Q0118 / S0418+",
     "SM3281": "SMI MPTool U0518 / V1227+",
+    "AU6989SN": "AlcorMP: 140806.MD_6989SNL → 15.09.15 → 16.11.01.MD → 17.10.30.MD → AlcorU2MP 20.09.16.MD",
+    "SC908SN": "AlcorMP: 140806.MD_6989SNL → 15.09.15 → 16.11.01.MD → 17.10.30.MD → AlcorU2MP 20.09.16.MD",
 }
 
-# Запасная привязка: VID:PID -> утилита (когда чип не опознан по CDB)
 PID_TOOLS_DB = {
     "13FE:3200": "Phison UPTool v2.06x / MPALL v2.x (старая серия PS2231/PS2251)",
     "13FE:5200": "Phison MPALL v3.63.0C / UPtool v2.070",
     "13FE:5500": "Phison MPALL v3.72.0B / UPtool v2.092",
     "13FE:6300": "Phison ST-Tool v3.78+ / MPALL v5.03.0A",
-    "13FE:3E00": "Phison MPALL v3.72.0B",
-    "13FE:4100": "Phison MPALL v3.63.0C / UPtool v2.070",
     "090C:1000": "SMI MPTool V2.5.x",
     "090C:3000": "SMI MPTool V2.5.42+ (Boot Mode)",
     "058F:6387": "AlcorMP 17.x / 19.x",
+    "058F:1234": "Alcor AU6989SN: пробуйте по порядку AlcorMP(140806.MD)_6989SNL, "
+                 "затем AlcorMP 15.09.15 → 16.11.01.MD → 17.10.30.MD → AlcorU2MP 20.09.16.MD",
     "0951:1666": "Kingston DataTraveler 3.0: Phison MPALL v3.72.0B или ST-Tool",
-    "0951:1600": "Kingston: MPALL / ST-Tool - смотрите тег контроллера в отчёте",
+    "0951:1600": "Kingston: MPALL / ST-Tool — смотрите тег контроллера в отчёте",
 }
 
 VID_TOOLS_DB = {
-    "13FE": "Phison: MPALL / ST-Tool / UPTool - версию подбирайте по тегу контроллера",
-    "0951": "Kingston: чаще Phison - MPALL / ST-Tool; иногда SMI - SM32xx MPTool",
+    "13FE": "Phison: MPALL / ST-Tool / UPTool — версию подбирайте по тегу контроллера",
+    "0951": "Kingston: чаще Phison — MPALL / ST-Tool; иногда SMI — SM32xx MPTool",
     "090C": "SMI: MPTool (версия по чипу SM32xx)",
-    "058F": "Alcor: AlcorMP 14.x/17.x/19.x или AlcorDSMP",
+    "058F": "Alcor: версии подбирают по чип-коду — для 6989SN начинайте с AlcorMP(140806.MD)_6989SNL",
     "1F75": "Innostor: MPTool (903/916/917/918)",
     "1E3D": "Chipsbank: APTool / CBM209X UMPTool",
     "0BDA": "Realtek: UMPtool / RTL9210 Firmware Updater",
@@ -81,7 +79,7 @@ VID_TOOLS_DB = {
     "174C": "ASMedia: ASM2362/ASM2364 MPTool",
 }
 
-SEARCH_HINT = "Где взять: usbdev.ru (раздел Файлы), flashboot.ru - поиск по VID/PID или тегу контроллера"
+SEARCH_HINT = "Где взять: usbdev.ru (раздел «Файлы»), flashboot.ru — поиск по VID/PID или тегу контроллера"
 
 
 def recommend_mptool(vid, chip_str, pid=None):
@@ -103,10 +101,29 @@ def recommend_mptool(vid, chip_str, pid=None):
     rec = VID_TOOLS_DB.get(vid)
     if rec:
         return rec, SEARCH_HINT
-    return "Утилита не определена - ищите по VID/PID", SEARCH_HINT
+    return "Утилита не определена — ищите по VID/PID", SEARCH_HINT
 
 
-# ---------- База по умолчанию ----------
+# ---------- Базы контроллеров и Flash ID ----------
+
+# Известные связки VID:PID -> контроллер (как показывает ChipGenius)
+CHIP_INFO_DB = {
+    "058F:1234": {
+        "controller_vendor": "Alcor Micro",
+        "controller_part": "SC908SN/AU6989SN [E512]",
+        "fw": "9275",
+    },
+}
+
+# Точная расшифровка Flash ID (по данным ChipGenius и производителю NAND)
+FLASH_ID_DB = {
+    "8984643C": {
+        "maker": "Intel",
+        "cell": "MLC",
+        "layout": "8CE/Single Channel",
+        "capacity": "128GB",
+    },
+}
 
 DEFAULT_DATABASE = {
     "vendors": {
@@ -134,6 +151,7 @@ DEFAULT_DATABASE = {
         "090C:1000": "Silicon Motion SM3257 / SM3267 / SM3281",
         "090C:3000": "Silicon Motion SM3255AA / SM3257ENLT (ISP/Boot Mode)",
         "058F:6387": "Alcor AU6989SN / AU6998SN",
+        "058F:1234": "Alcor SC908SN / AU6989SN (Generic USB Flash Disk, сборные флешки)",
         "0BDA:9210": "Realtek RTL9210 / RTL9210B (USB 3.2 to NVMe/SATA Bridge)",
         "152D:0583": "JMicron JMS583 (USB 3.1 Gen2 to NVMe Bridge)",
         "174C:2362": "ASMedia ASM2362 (USB 3.1 Gen2 to NVMe Bridge)",
@@ -164,10 +182,11 @@ DEFAULT_DATABASE = {
         "3D": "Nexcom / OEM-перепрошивки",
         "19": "Spectek (дочерн. Micron)",
     },
+    "learned": {},
     "updated_at": 0,
 }
 
-# ---------- Расшифровка Flash ID (ONFI) ----------
+# ---------- Расшифровка Flash ID (ONFI + точная база) ----------
 
 ONFI_DENSITY_LO = {
     0x0: None, 0x1: 1, 0x2: 2, 0x3: 4, 0x4: 8, 0x5: 16,
@@ -184,6 +203,19 @@ def decode_flash_id(fid_bytes, nand_db):
         return None
     maker_hex = f"{fid_bytes[0]:02X}"
     maker_name = nand_db.get(maker_hex, f"Unknown ({maker_hex}h)")
+    fid_hex = " ".join(f"{b:02X}" for b in fid_bytes[:6])
+    fid_key = "".join(f"{b:02X}" for b in fid_bytes[:4])
+
+    # Точная запись из базы Flash ID — как в ChipGenius
+    known = FLASH_ID_DB.get(fid_key)
+    if known:
+        line = (f"{fid_key} - {known['maker']} - {known['layout']} "
+                f"[{known['cell']}] -> Total Capacity = {known['capacity']}")
+        return {"fid_hex": fid_hex, "maker": known["maker"],
+                "cell_type": known["cell"], "density": known["capacity"],
+                "fl_line": line}
+
+    # Общая расшифровка по ONFI
     cell_byte = fid_bytes[2] if len(fid_bytes) > 2 else 0
     cell_bits = (cell_byte >> 2) & 0x03
     cell_types = {
@@ -198,12 +230,12 @@ def decode_flash_id(fid_bytes, nand_db):
         dens_gbit = ONFI_DENSITY_HI.get((fid_bytes[4] >> 4) & 0x0F)
     if dens_gbit:
         gb = round(dens_gbit / 8)
-        dens_str = f"~{gb} ГБ на кристалл ({dens_gbit} Гбит)"
+        dens_str = f"≈{gb} ГБ на кристалл ({dens_gbit} Гбит)"
     else:
         dens_str = "не определён"
-    fid_hex = " ".join(f"{b:02X}" for b in fid_bytes[:6])
     return {"fid_hex": fid_hex, "maker": maker_name,
-            "cell_type": cell_str, "density": dens_str}
+            "cell_type": cell_str, "density": dens_str,
+            "fl_line": f"{fid_key} - {maker_name} [{cell_str}] -> {dens_str}"}
 
 
 # ---------- Низкоуровневый доступ (SCSI passthrough) ----------
@@ -252,7 +284,7 @@ def is_admin():
 
 
 def fetch_url_text(url, timeout=15):
-    req = urllib.request.Request(url, headers={"User-Agent": "ModernChipGenius/6.2"})
+    req = urllib.request.Request(url, headers={"User-Agent": "ModernChipGenius/6.3"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.read().decode("utf-8", errors="replace")
 
@@ -327,7 +359,7 @@ def query_lowlevel(drive_path, vid, nand_db):
         if vid in ("13FE", "0951") or "PHISON" in v_id.upper():
             phison_read(handle, res, p_rev, nand_db)
             if vid == "0951" and not res["chip"]:
-                res["chip"] = f"Kingston (Rev: {p_rev}) - контроллер не опознан"
+                res["chip"] = f"Kingston (Rev: {p_rev}) — контроллер не опознан"
         elif vid == "090C":
             raw = send_raw_cdb(handle, [0xF0, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
                                         0x00, 0x00, 0x00, 0x01], 512)
@@ -374,8 +406,8 @@ class ModernChipGenius:
     def __init__(self, root):
         self.root = root
         badge = "[Администратор]" if is_admin() else "[Обычный режим]"
-        self.root.title(f"Modern ChipGenius v6.2 {badge}")
-        self.root.geometry("920x720")
+        self.root.title(f"Modern ChipGenius v6.3 {badge}")
+        self.root.geometry("960x740")
         self.db = self.load_db()
         self.devices = []
         self.build_ui()
@@ -404,7 +436,7 @@ class ModernChipGenius:
                 json.dump(db, f, ensure_ascii=False, indent=2)
         except Exception:
             pass
-        self.refresh_db_status()
+        self.root.after(0, self.refresh_db_status)
 
     def db_age_days(self):
         ts = self.db.get("updated_at", 0)
@@ -433,7 +465,6 @@ class ModernChipGenius:
     def _download_worker(self, silent):
         report = []
         try:
-            # 1) USB VID/PID с usb-ids
             text = fetch_url_text(USB_IDS_URL)
             vendors, ctrls = parse_usb_ids(text)
             self.db["vendors"].update(vendors)
@@ -448,9 +479,8 @@ class ModernChipGenius:
                 report.append(f"usb-ids: ошибка ({e})")
 
         try:
-            # 2) База контроллеров/Flash из вашего репозитория
             remote = json.loads(fetch_url_text(REMOTE_DB_URL))
-            for section in ("controllers", "nand_vendors"):
+            for section in ("controllers", "nand_vendors", "chip_info"):
                 remote_section = remote.get(section)
                 if not remote_section:
                     continue
@@ -463,7 +493,6 @@ class ModernChipGenius:
                         local[k] = v
                 report.append(f"{section}: +{added} обновлений")
         except Exception:
-            # Файл может ещё не существовать - это не ошибка
             pass
 
         self.save_db(self.db)
@@ -480,7 +509,7 @@ class ModernChipGenius:
             msg = "\n".join(report) if report else "Не удалось получить данные."
             messagebox.showinfo("Обновление базы", msg)
 
-    # ---------- Самообучение ----------
+    # ---------- Самообучение: данные с чипа вручную ----------
 
     def learn_device(self):
         sel = self.tree.selection()
@@ -491,17 +520,38 @@ class ModernChipGenius:
             dev = self.devices[int(sel[0])]
         except (ValueError, IndexError):
             return
-        key = f"{dev[chr(118)+chr(105)+chr(100)]}:{dev[chr(112)+chr(105)+chr(100)]}"
-        if key in self.db["controllers"]:
-            messagebox.showinfo("Уже есть", f"{key} уже есть в базе.")
+        key = f"{dev['vid']}:{dev['pid']}"
+        info = messagebox.askyesno(
+            "Данные с чипа",
+            "Считайте маркировку с чипов на плате флешки (для этого её нужно вскрыть).\n\n"
+            "Введите данные в следующих окнах. Нажмите «Отмена», чтобы прервать.")
+        if not info:
             return
-        name = dev["name"]
-        self.db["controllers"][key] = name
-        if dev["vid"] not in self.db["vendors"]:
-            self.db["vendors"][dev["vid"]] = dev.get("vendor", "Неизвестно")
+        controller_vendor = simpledialog.askstring("Контроллер",
+                                                   "Производитель контроллера (например: Alcor Micro):",
+                                                   parent=self.root)
+        if controller_vendor is None:
+            return
+        controller_part = simpledialog.askstring("Контроллер",
+                                                 "Парт-номер с чип-кодом (например: SC908SN/AU6989SN [E512]):",
+                                                 parent=self.root)
+        if controller_part is None:
+            return
+        fw = simpledialog.askstring("Прошивка", "Версия прошивки F/W (например: 9275):",
+                                    parent=self.root) or ""
+        flash_id = simpledialog.askstring("Flash ID",
+                                          "Flash ID код с чипа памяти (например: 8984643C):",
+                                          parent=self.root) or ""
+        self.db.setdefault("learned", {})[key] = {
+            "controller_vendor": controller_vendor.strip(),
+            "controller_part": controller_part.strip(),
+            "fw": fw.strip(),
+            "flash_id": flash_id.strip().replace(" ", "").upper(),
+        }
         try:
             self.save_db(self.db)
-            messagebox.showinfo("Запомнено", f"{key} сохранён как {name}")
+            messagebox.showinfo("Запомнено",
+                                f"Данные для {key} сохранены и будут показываться в отчёте.")
         except Exception as e:
             messagebox.showerror("Ошибка", str(e))
 
@@ -567,6 +617,9 @@ class ModernChipGenius:
             v_db = self.db.get("vendors", {})
             c_db = self.db.get("controllers", {})
             n_db = self.db.get("nand_vendors", {})
+            learned = self.db.get("learned", {})
+            chip_info = dict(CHIP_INFO_DB)
+            chip_info.update(self.db.get("chip_info", {}))
             for dev in usb_list:
                 did = dev.DeviceID or ""
                 mv = re.search(r"VID_([0-9A-Fa-f]{4})", did)
@@ -612,56 +665,82 @@ class ModernChipGenius:
                     "did": did,
                     "disk": linked,
                     "ll": ll,
+                    "learned": learned.get(f"{vid}:{pid}"),
+                    "chip_info": chip_info.get(f"{vid}:{pid}"),
                 }
                 self.devices.append(item_data)
                 self.tree.insert("", tk.END, iid=str(len(self.devices) - 1), values=(
                     item_data["name"], vid, pid,
-                    linked["model"] if linked else "-",
+                    linked["model"] if linked else "—",
                     serial,
                 ))
         except Exception as e:
             self.txt.insert(tk.END, f"Ошибка сканирования: {e}\n")
 
-    # ---------- Отчёт ----------
+    # ---------- Отчёт в стиле ChipGenius ----------
 
     def format_report(self, d):
-        lines = ["=" * 72,
-                 f"Устройство      : {d['name']}",
-                 f"ID устройства   : {d['did']}",
-                 f"Производитель   : {d['vendor']}",
-                 f"VID / PID       : {d['vid']} / {d['pid']}",
-                 f"Серийный номер  : {d['serial']}"]
         disk = d.get("disk")
+        ll = d.get("ll") or {}
+        learned = d.get("learned") or {}
+        chip_info = d.get("chip_info") or {}
+
+        # Контроллер: приоритет — ручной ввод, потом база, потом низкоуровневое чтение
+        ctrl_vendor = learned.get("controller_vendor") or chip_info.get("controller_vendor")
+        ctrl_part = learned.get("controller_part") or chip_info.get("controller_part")
+        ctrl_fw = learned.get("fw") or chip_info.get("fw") or ll.get("fw")
+
+        # Flash ID: ручной ввод имеет приоритет над низкоуровневым чтением
+        flash = None
+        fid_manual = learned.get("flash_id")
+        if fid_manual and re.fullmatch(r"[0-9A-Fa-f]{6,12}", fid_manual):
+            fb = bytes.fromhex(fid_manual[:12])
+            flash = decode_flash_id(fb, self.db.get("nand_vendors", {}))
+        elif ll.get("flash"):
+            flash = ll["flash"]
+
+        lines = ["=" * 76,
+                 f"Description        : {d['name']} ({(disk or {}).get('model', 'USB Flash Disk')})",
+                 f"Device Type        : Mass Storage Device",
+                 f"ID устройства      : {d['did']}",
+                 f"Производитель USB  : {d['vendor']}",
+                 f"USB Device ID      : VID = {d['vid']} PID = {d['pid']}",
+                 f"Серийный номер     : {d['serial']}"]
         if disk:
-            lines += [f"Диск            : {disk['model']} ({disk['gb']} GB, разделов: {disk['parts']})",
-                      f"Прошивка диска  : {disk['fw']}"]
-        lines.append("-" * 72)
-        ll = d.get("ll")
-        if ll is None:
-            lines.append("Низкоуровневые данные: диск не привязан (подключите накопитель).")
-        elif ll.get("error"):
-            lines.append(f"Низкоуровневые данные: {ll['error']}")
+            lines += [f"Диск               : {disk['model']} ({disk['gb']} GB, разделов: {disk['parts']})",
+                      f"Device Revision    : {disk['fw']}"]
+        lines.append("-" * 76)
+
+        # Блок контроллера — как в ChipGenius
+        if ctrl_vendor or ctrl_part:
+            lines.append(f"Controller Vendor  : {ctrl_vendor or '—'}")
+            part_line = ctrl_part or "—"
+            if ctrl_fw:
+                part_line += f" - F/W {ctrl_fw}"
+            lines.append(f"Controller Part-Number: {part_line}")
+        elif ll.get("chip"):
+            lines.append(f"Контроллер         : {ll['chip']}")
         else:
-            lines += [f"SCSI Vendor     : {ll['scsi_vendor']}",
-                      f"SCSI Product    : {ll['scsi_product']}",
-                      f"SCSI Revision   : {ll['scsi_rev']}",
-                      f"Vendor String   : {ll['vs_ascii']}"]
-            if ll.get("chip"):
-                lines.append(f"Контроллер      : {ll['chip']}")
-            if ll.get("flash"):
-                fl = ll["flash"]
-                lines += [f"Flash ID        : {fl['fid_hex']}",
-                          f"Производитель   : {fl['maker']}",
-                          f"Тип ячеек       : {fl['cell_type']}",
-                          f"Объём кристалла : {fl.get('density', 'не определён')}"]
-            if ll.get("fw"):
-                lines.append(f"Прошивка (FW)   : {ll['fw']}")
-            if ll.get("dump"):
-                lines.append(f"Dump (32 байта) : {ll['dump']}")
-        lines += ["-" * 72,
+            lines.append("Controller Part-Number: не определён (вскройте корпус и внесите данные кнопкой «Запомнить устройство»)")
+
+        # Блок Flash ID — как в ChipGenius
+        if flash and flash.get("fl_line"):
+            lines.append(f"Flash ID code      : {flash['fl_line']}")
+        elif flash:
+            lines += [f"Flash ID code      : {flash['fid_hex']} - {flash['maker']} [{flash['cell_type']}]",
+                      f"Объём кристалла    : {flash.get('density', 'не определён')}"]
+        elif ll.get("error"):
+            lines.append(f"Flash ID code      : {ll['error']}")
+        else:
+            lines.append("Flash ID code      : не определён")
+
+        if ll.get("dump"):
+            lines.append(f"Dump (32 байта)    : {ll['dump']}")
+
+        lines += ["-" * 76,
                   f"Рекомендуемая утилита: {d['tool']}",
-                  f"Где скачать         : {d.get('tool_src', SEARCH_HINT)}",
-                  "=" * 72, ""]
+                  f"Где скачать          : {d.get('tool_src', SEARCH_HINT)}",
+                  "=" * 76, ""]
         return "\n".join(lines)
 
     def on_select(self, event=None):
