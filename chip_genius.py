@@ -148,7 +148,7 @@ def get_firmware_links(family):
     return links
 
 
-# ---------- Проверка VID ----------
+# ---------- Проверка VID: семейство контроллера и признаки подделки ----------
 
 VID_FAMILIES = {
     "13FE": "Phison", "058F": "Alcor Micro", "090C": "Silicon Motion (SMI)",
@@ -243,9 +243,22 @@ CHIP_INFO_DB = {
 FLASH_ID_DB = {
     "8984643C": {
         "maker": "Intel",
-        "cell": "MLC",
+        "part": "PF29F32B08MCMFS",
+        "cell": "MLC-16K",
         "layout": "3CE/Single Channel",
         "capacity": "48GB",
+        "possible": [
+            ("[1CE]PF29F16B08LCMF1/2/3/S", "x 3 pcs/Channel x 1 Channel"),
+            ("[2CE]PF29F32B08MCMF1/2/3/S", "x 1 pcs/Channel x 1 Channel"),
+            ("[1CE]PF29F16B08LCMFS", "x 3 pcs/Channel x 1 Channel"),
+            ("[2CE]PF29F32B08MCMFS", "x 1 pcs/Channel x 1 Channel"),
+        ],
+        "mapping": [
+            ("[Channel 0]", "[Channel 1]"),
+            ("8984643CA500", "----------"),
+            ("8984643CA300", "----------"),
+            ("8984643CA500", "----------"),
+        ],
     },
 }
 
@@ -270,7 +283,7 @@ DEFAULT_DATABASE = {
         "13FE:6300": "Phison PS2251-17 / PS2317 (USB 3.2)",
         "13FE:3E00": "Phison PS2251-61 / PS2251-67",
         "13FE:4100": "Phison PS2251-67 / PS2251-68",
-        "0951:1600": "Kingston DataTraveler (контроллер смотрите в низкоуровневом отчёte)",
+        "0951:1600": "Kingston DataTraveler (контроллер смотрите в низкоуровневом отчёте)",
         "0951:1666": "Kingston DataTraveler 3.0 (часто Phison PS2251)",
         "090C:1000": "Silicon Motion SM3257 / SM3267 / SM3281",
         "090C:3000": "Silicon Motion SM3255AA / SM3257ENLT (ISP/Boot Mode)",
@@ -335,7 +348,9 @@ def decode_flash_id(fid_bytes, nand_db):
 
     known = FLASH_ID_DB.get(fid_key)
     if known:
-        line = (f"{fid_key} - {known['maker']} - {known['layout']} "
+        part = known.get("part", "")
+        part_str = f" - {part}" if part else ""
+        line = (f"{fid_key} - {known['maker']}{part_str} - {known['layout']} "
                 f"[{known['cell']}] -> Total Capacity = {known['capacity']}")
         return {"fid_hex": fid_hex, "maker": known["maker"],
                 "cell_type": known["cell"], "density": known["capacity"],
@@ -369,7 +384,50 @@ def find_flash_in_dump(raw, nand_db):
     return None, None
 
 
+def flash_extra_blocks(fid_key):
+    """Возможные парт-номера и таблица отображения каналов для Flash ID."""
+    known = FLASH_ID_DB.get(fid_key)
+    if not known:
+        return []
+    blocks = []
+    possible = known.get("possible")
+    if possible:
+        blocks.append("Possible Flash Part-Number:")
+        for name, layout in possible:
+            blocks.append(f"  {name:<30} {layout}")
+    mapping = known.get("mapping")
+    if mapping:
+        blocks.append("Flash ID mapping table:")
+        for ch0, ch1 in mapping:
+            blocks.append(f"  {ch0:<18} {ch1}")
+    return blocks
+
+
+try:
+    import usb.core
+    USB_CORE_OK = True
+except Exception:
+    USB_CORE_OK = False
+
+
+def get_max_current_ma(vid, pid):
+    """Ток из дескриптора конфигурации USB (bMaxPower x 2 мА)."""
+    if not USB_CORE_OK:
+        return None
+    try:
+        dev = usb.core.find(idVendor=int(vid, 16), idProduct=int(pid, 16))
+        if dev is None:
+            return None
+        for cfg in dev:
+            return cfg.bMaxPower * 2
+    except Exception:
+        return None
+    return None
+
+
 # ---------- Низкоуровневый доступ ----------
+
+RAW_PATH_PREFIX = "\\" + "\\" + "." + "\\"
 
 GENERIC_READ = 0x80000000
 GENERIC_WRITE = 0x40000000
@@ -424,7 +482,7 @@ def is_admin():
 
 
 def fetch_url_text(url, timeout=15):
-    req = urllib.request.Request(url, headers={"User-Agent": "ModernChipGenius/6.9"})
+    req = urllib.request.Request(url, headers={"User-Agent": "ModernChipGenius/7.0"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.read().decode("utf-8", errors="replace")
 
@@ -443,7 +501,7 @@ def open_device(drive_path):
 
 def send_raw_cdb(handle, cdb_bytes, transfer_len=512,
                  timeout=10, retries=2, retry_delay=0.3):
-    """SCSI passthrough с повторами."""
+    """SCSI passthrough с повторами: заторможенные контроллеры отвечают не с первой команды."""
     kernel32 = ctypes.windll.kernel32
     for attempt in range(max(1, retries)):
         data_buffer = ctypes.create_string_buffer(transfer_len)
@@ -653,7 +711,7 @@ def rescue_probe(drive_path, usb_pnpid, vid, nand_db, log_cb):
 
     handle, err = open_device(drive_path)
     if handle is None:
-        steps.append(("Открытие дисkа", f"нет доступа (Код {err}); переподключите флешку и повторите"))
+        steps.append(("Открытие диска", f"нет доступа (Код {err}); переподключите флешку и повторите"))
         return steps, None, None, None
     try:
         log_cb("Реанимация: раскачка контроллера...")
@@ -723,18 +781,741 @@ def query_lowlevel(drive_path, vid, nand_db, claimed_gb=None):
                 res["fw"] = f"{raw[0x94]:02X}.{raw[0x95]:02X}.{raw[0x96]:02X}" if len(raw) > 0x96 else p_rev
                 res["dump"] = " ".join(f"{b:02X}" for b in raw[:64])
         elif vid == "090C":
-            ...
+            raw = send_raw_cdb(handle, [0xF0, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                        0x00, 0x00, 0x00, 0x01], 512, timeout=10, retries=3)
+            if raw:
+                m = re.search(rb"(SM32[0-9A-Z]{2,6})", raw)
+                res["chip"] = m.group(1).decode("ascii") if m else f"SMI (Rev: {p_rev})"
+                res["flash"] = decode_flash_id(raw[0:8], nand_db)
+                res["dump"] = " ".join(f"{b:02X}" for b in raw[:64])
         elif vid == "058F":
-            ...
-        # Пул команд, если Flash ID так и не найден
+            raw = send_raw_cdb(handle, [0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                        0x01, 0x00, 0x00, 0x00], 512, timeout=10, retries=3)
+            if raw:
+                m = re.search(rb"(AU6989[A-Z]{0,2}|AU6998|AU6999|SC908[A-Z0-9]{0,3})", raw)
+                res["chip"] = m.group(1).decode("ascii") if m else f"Alcor (Rev: {p_rev})"
+                res["flash"] = decode_flash_id(raw[0:8], nand_db) or decode_flash_id(raw[0x10:0x18], nand_db)
+                res["dump"] = " ".join(f"{b:02X}" for b in raw[:64])
+
         if not res.get("flash"):
             score, chip2, flash2, raw2, src = probe_vendor_commands(handle, nand_db, vid)
-            ...
-        # READ CAPACITY
+            if flash2:
+                res["flash"] = flash2
+            if not res.get("chip") and chip2:
+                res["chip"] = chip2
+            if raw2 and not res.get("dump"):
+                res["dump"] = " ".join(f"{b:02X}" for b in raw2[:64])
+            if src:
+                res["probe"] = f"ответ получен на команду «{src}» (score {score})"
+
         rc = read_capacity(handle)
-        ...
+        if rc:
+            last_lba, block_size = rc
+            real_bytes = (last_lba + 1) * block_size
+            res["real_gb"] = round(real_bytes / (1024**3), 2)
+            if claimed_gb and claimed_gb > 0:
+                ratio = real_bytes / (claimed_gb * (1024**3))
+                res["capacity_note"] = (
+                    f"контроллер сообщает {res['real_gb']} GB против заявленных {claimed_gb} GB"
+                    + (" — расхождение в разы, вероятен фейковый объём" if ratio < 0.8 else ""))
+
         if claimed_gb and claimed_gb > 0:
             res["capacity"] = check_real_capacity(handle)
+
         return res
     finally:
         ctypes.windll.kernel32.CloseHandle(handle)
+
+
+# ---------- Парсеры ----------
+
+def parse_usb_ids(text):
+    vendors = {}
+    ctrls = {}
+    cur_vid = None
+    for line in text.splitlines():
+        if not line or line.startswith("#"):
+            continue
+        if not line.startswith("\t"):
+            mv = re.match(r"^([0-9a-fA-F]{4})\s+(.+)$", line)
+            if mv:
+                cur_vid = mv.group(1).upper()
+                vendors[cur_vid] = mv.group(2).strip()
+        elif not line.startswith("\t\t") and cur_vid:
+            md = re.match(r"^\t([0-9a-fA-F]{4})\s+(.+)$", line)
+            if md:
+                ctrls[f"{cur_vid}:{md.group(1).upper()}"] = md.group(2).strip()
+    return vendors, ctrls
+
+
+def parse_chipgenius_text(text):
+    out = {}
+    ctrl = re.search(
+        r"Controller Part-Number[:\s]*([A-Za-z0-9/+\-.\[\]() ]+?)\s*-\s*F/W\s*([0-9A-Fa-f]+)",
+        text)
+    if ctrl:
+        out["controller_part"] = ctrl.group(1).strip()
+        out["fw"] = ctrl.group(2).strip()
+    flash = re.search(
+        r"Flash ID code[:\s]*([0-9A-F?]{4,})\s*-\s*(.+?)\s*-\s*"
+        r"([0-9]+CE/[^\[\]]+)\s*\[([^\]]+)\]\s*->?\s*Total Capacity\s*=\s*([0-9.]+\s*[MG]B)",
+        text)
+    if flash:
+        out["flash_id"] = flash.group(1).replace(" ", "").upper()
+        out["flash_maker"] = flash.group(2).strip()
+        out["flash_layout"] = flash.group(3).strip()
+        out["flash_cell"] = flash.group(4).strip()
+        out["flash_capacity"] = flash.group(5).strip()
+        out["flash_line"] = (f"{flash.group(1)} - {flash.group(2).strip()} - "
+                             f"{flash.group(3).strip()} [{flash.group(4).strip()}] "
+                             f"-> Total Capacity = {flash.group(5).strip()}")
+    return out
+
+
+# ---------- Фоновый наблюдатель USB-шины ----------
+
+class UsbWatcher(threading.Thread):
+    def __init__(self, event_q):
+        super().__init__(daemon=True)
+        self.event_q = event_q
+        self.stop_flag = threading.Event()
+        self.seen = {}
+
+    def run(self):
+        if pythoncom:
+            pythoncom.CoInitialize()
+        c = None
+        while not self.stop_flag.is_set():
+            try:
+                if c is None:
+                    c = wmi.WMI()
+                devs = c.Win32_PnPEntity(PNPClass="USB")
+                current = {}
+                for dev in devs:
+                    did = dev.DeviceID or ""
+                    mv = re.search(r"VID_([0-9A-Fa-f]{4})", did)
+                    mp = re.search(r"PID_([0-9A-Fa-f]{4})", did)
+                    if not mv or not mp:
+                        continue
+                    key = f"{mv.group(1).upper()}:{mp.group(1).upper()}"
+                    current[key] = (dev.Name or "USB Device", did)
+                for key, (name, did) in current.items():
+                    if key not in self.seen:
+                        self.seen[key] = time.time()
+                        self.event_q.put(("подключено", key, name, did))
+                    else:
+                        self.seen[key] = time.time()
+                for key in list(self.seen):
+                    if key not in current:
+                        self.event_q.put(("отвалилось", key, "", ""))
+                        del self.seen[key]
+            except Exception:
+                c = None
+            time.sleep(0.5)
+
+
+# ---------- Приложение ----------
+
+class ModernChipGenius:
+    def __init__(self, root):
+        self.root = root
+        badge = "[Администратор]" if is_admin() else "[Обычный режим]"
+        self.root.title(f"Modern ChipGenius v7.0 {badge}")
+        self.root.geometry("980x840")
+        self.db = self.load_db()
+        self.devices = []
+        self.watch_queue = queue.Queue()
+        self.scanning = False
+        self.build_ui()
+        self.watcher = UsbWatcher(self.watch_queue)
+        self.watcher.start()
+        self.poll_watch_queue()
+        self.scan()
+        self.auto_check_updates()
+
+    # ---------- База ----------
+
+    def load_db(self):
+        if not os.path.exists(DB_FILENAME):
+            self.save_db(DEFAULT_DATABASE)
+            return dict(DEFAULT_DATABASE)
+        try:
+            with open(DB_FILENAME, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception:
+            return dict(DEFAULT_DATABASE)
+        for k, v in DEFAULT_DATABASE.items():
+            data.setdefault(k, v)
+        return data
+
+    def save_db(self, db, touch=False):
+        if touch:
+            db["updated_at"] = int(time.time())
+        try:
+            with open(DB_FILENAME, "w", encoding="utf-8") as f:
+                json.dump(db, f, ensure_ascii=False, indent=2)
+        except Exception:
+            pass
+        self.root.after(0, self.refresh_db_status)
+
+    def db_age_days(self):
+        ts = self.db.get("updated_at", 0)
+        return (time.time() - ts) / 86400 if ts else None
+
+    def refresh_db_status(self):
+        days = self.db_age_days()
+        if days is None:
+            txt = "База: никогда не обновлялась"
+        else:
+            txt = f"База обновлена: {int(days)} дн. назад"
+        if hasattr(self, "lbl_status"):
+            self.lbl_status.config(text=txt)
+
+    # ---------- Обновление базы ----------
+
+    def auto_check_updates(self):
+        days = self.db_age_days()
+        if days is None or days >= UPDATE_INTERVAL_DAYS:
+            self.update_db_online(silent=True)
+
+    def update_db_online(self, silent=False):
+        self.btn_upd.config(state=tk.DISABLED, text="Загрузка...")
+        threading.Thread(target=self._download_worker, args=(silent,), daemon=True).start()
+
+    def _download_worker(self, silent):
+        report = []
+        try:
+            text = fetch_url_text(USB_IDS_URL)
+            vendors, ctrls = parse_usb_ids(text)
+            self.db["vendors"].update(vendors)
+            merged = 0
+            for k, v in ctrls.items():
+                if k not in self.db["controllers"]:
+                    self.db["controllers"][k] = v
+                    merged += 1
+            report.append(f"USB VID/PID: +{merged} новых записей")
+        except Exception as e:
+            if not silent:
+                report.append(f"usb-ids: ошибка ({e})")
+        try:
+            remote = json.loads(fetch_url_text(REMOTE_DB_URL))
+            for section in ("controllers", "nand_vendors", "chip_info", "firmware_links"):
+                remote_section = remote.get(section)
+                if not remote_section:
+                    continue
+                local = self.db.setdefault(section, {})
+                added = 0
+                for k, v in remote_section.items():
+                    if local.get(k) != v:
+                        if k not in local:
+                            added += 1
+                        local[k] = v
+                report.append(f"{section}: +{added} обновлений")
+        except Exception:
+            pass
+        self.save_db(self.db, touch=True)
+        self.root.after(0, lambda: self._update_done(report, silent))
+
+    def _update_done(self, report, silent):
+        self.btn_upd.config(state=tk.NORMAL, text="Обновить базу")
+        self.refresh_db_status()
+        self.scan()
+        if silent:
+            if report:
+                self.journal_write("База обновлена: " + "; ".join(report))
+        else:
+            msg = "\n".join(report) if report else "Не удалось получить данные."
+            messagebox.showinfo("Обновление базы", msg)
+
+    # ---------- Журнал и события наблюдателя ----------
+
+    def journal_write(self, line):
+        ts = time.strftime("%H:%M:%S")
+        self.journal.insert(tk.END, f"[{ts}] {line}\n")
+        self.journal.see(tk.END)
+
+    def poll_watch_queue(self):
+        need_scan = False
+        try:
+            while True:
+                kind, key, name, did = self.watch_queue.get_nowait()
+                self.journal_write(f"{kind}: {key} — {name or 'устройство ушло'}")
+                if kind == "подключено":
+                    hist = self.db.setdefault("watch_history", {})
+                    hist[key] = {"name": name, "last_seen": time.strftime("%Y-%m-%d %H:%M:%S")}
+                    need_scan = True
+        except queue.Empty:
+            pass
+        if need_scan and not self.scanning:
+            self.save_db(self.db)
+            self.scan()
+        self.root.after(300, self.poll_watch_queue)
+
+    # ---------- Самообучение: вставка из ChipGenius ----------
+
+    def learn_device(self):
+        sel = self.tree.selection()
+        if not sel:
+            messagebox.showinfo("Нет выбора", "Сначала выберите устройство в списке.")
+            return
+        try:
+            dev = self.devices[int(sel[0])]
+        except (ValueError, IndexError):
+            return
+        key = f"{dev['vid']}:{dev['pid']}"
+        existing = self.db.get("learned", {}).get(key)
+        if existing:
+            if not messagebox.askyesno("Уже есть",
+                                       f"Для {key} уже сохранены данные:\n"
+                                       f"{existing.get('controller_part', '')}\n\nОбновить?"):
+                return
+
+        paste = simpledialog.askstring(
+            "Вставка из ChipGenius",
+            "Вставьте строки из ChipGenius (можно обе):\n\n"
+            "Controller Part-Number: SC908SN/AU6989SN [E512] - F/W FF00\n"
+            "Flash ID code: 8984643C - Intel PF29F32B08MCMFS - 3CE/Single Channel "
+            "[MLC-16K] -> Total Capacity = 48GB\n\n"
+            "Поля заполнятся автоматически. Нажмите «Отмена», чтобы вводить вручную.",
+            parent=self.root)
+        parsed = parse_chipgenius_text(paste or "")
+
+        controller_vendor = simpledialog.askstring(
+            "Контроллер", "Производитель контроллера (например: Alcor Micro):",
+            initialvalue="Alcor Micro" if "AU" in (parsed.get("controller_part", "") or "") else "",
+            parent=self.root)
+        if controller_vendor is None:
+            return
+        controller_part = simpledialog.askstring(
+            "Контроллер", "Парт-номер с чип-кодом (например: SC908SN/AU6989SN [E512]):",
+            initialvalue=parsed.get("controller_part", ""),
+            parent=self.root)
+        if controller_part is None:
+            return
+        fw = simpledialog.askstring(
+            "Прошивка", "Версия прошивки F/W (например: FF00):",
+            initialvalue=parsed.get("fw", ""),
+            parent=self.root) or ""
+        flash_id = simpledialog.askstring(
+            "Flash ID", "Flash ID код с чипа памяти (например: 8984643C):",
+            initialvalue=parsed.get("flash_id", ""),
+            parent=self.root) or ""
+
+        self.db.setdefault("learned", {})[key] = {
+            "controller_vendor": controller_vendor.strip(),
+            "controller_part": controller_part.strip(),
+            "fw": fw.strip(),
+            "flash_id": flash_id.strip().replace(" ", "").upper(),
+            "flash_line": parsed.get("flash_line", ""),
+        }
+        try:
+            self.save_db(self.db)
+            messagebox.showinfo("Запомнено",
+                                f"Данные для {key} сохранены и будут показываться в отчёте.")
+        except Exception as e:
+            messagebox.showerror("Ошибка", str(e))
+
+    # ---------- Маркировка чипов ----------
+
+    def show_marking_guide(self):
+        sel = self.tree.selection()
+        family = "Неизвестно"
+        if sel:
+            try:
+                dev = self.devices[int(sel[0])]
+                verdict, fam = assess_vid(dev["vid"], dev["pid"], dev["name"],
+                                          self.db.get("controllers", {}))
+                if fam:
+                    family = fam
+            except (ValueError, IndexError):
+                pass
+        g = MARKING_GUIDE.get(family, MARKING_GUIDE["Неизвестно"])
+        messagebox.showinfo(
+            f"Маркировка чипов — {family}",
+            "Вскройте корпус флешки (обычно защёлки по бокам) и найдите два чипа:\n\n"
+            f"КОНТРОЛЛЕР:\n{g['controller']}\n\n"
+            f"ПАМЯТЬ (NAND):\n{g['nand']}\n\n"
+            f"ЧТО ДЕЛАТЬ:\n{g['action']}\n\n"
+            "Совет: фото платы и маркировок — самый быстрый путь к точной утилите прошивания.")
+
+    # ---------- Ссылка на прошивку ----------
+
+    def open_firmware(self):
+        sel = self.tree.selection()
+        if not sel:
+            messagebox.showinfo("Нет выбора", "Сначала выберите устройство в списке.")
+            return
+        try:
+            dev = self.devices[int(sel[0])]
+        except (ValueError, IndexError):
+            return
+        _verdict, fam = assess_vid(dev["vid"], dev["pid"], dev["name"],
+                                   self.db.get("controllers", {}))
+        links = get_firmware_links(fam)
+        remote_links = self.db.get("firmware_links", {})
+        if fam and fam in remote_links:
+            val = remote_links[fam]
+            if isinstance(val, str):
+                links = [("Из базы репозитория", val)] + links
+        names = [n for n, _ in links]
+        choice = names[0]
+        if len(names) > 1:
+            choice = simpledialog.askstring(
+                "Открыть прошивку",
+                "Доступные страницы (введите номер):\n" +
+                "\n".join(f"{i + 1}. {n}" for i, n in enumerate(names)) +
+                "\n\nНомер страницы:",
+                initialvalue="1", parent=self.root)
+            if choice is None:
+                return
+            try:
+                choice = names[int(choice) - 1]
+            except (ValueError, IndexError):
+                choice = names[0]
+        url = dict(links)[choice]
+        webbrowser.open(url)
+        self.journal_write(f"Открыта страница прошивки: {choice} — {url}")
+
+    # ---------- Реанимация ----------
+
+    def rescue_device(self):
+        sel = self.tree.selection()
+        if not sel:
+            messagebox.showinfo("Нет выбора", "Сначала выберите устройство в списке.")
+            return
+        try:
+            dev = self.devices[int(sel[0])]
+        except (ValueError, IndexError):
+            return
+        if not is_admin():
+            messagebox.showwarning("Нужен Администратор",
+                                   "Реанимация требует прав Администратора (пересброс USB-порта).")
+            return
+        disk = dev.get("disk")
+        if not disk:
+            messagebox.showwarning("Нет диска",
+                                   "Устройство не привязано к диску — реанимировать нечего.\n"
+                                   "Если флешка видна только как USB-устройство, она уже в Boot Mode.")
+            return
+
+        def log(msg):
+            self.root.after(0, lambda: self.journal_write(msg))
+
+        def work():
+            steps, chip, flash, raw = rescue_probe(
+                disk["id"], dev["did"], dev["vid"],
+                self.db.get("nand_vendors", {}), log)
+            if dev.get("ll") is None:
+                dev["ll"] = {}
+            if chip:
+                dev["ll"]["chip"] = chip
+            if flash:
+                dev["ll"]["flash"] = flash
+            if raw:
+                dev["ll"]["dump"] = " ".join(f"{b:02X}" for b in raw[:64])
+            dev["ll"]["rescue"] = steps
+            dev["ll"]["capacity"] = {"verdict": steps[-1][1] if steps else "—"}
+
+            def done():
+                self.journal_write("Реанимация завершена — отчёт обновлён.")
+                self.on_select()
+            self.root.after(0, done)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    # ---------- Интерфейс ----------
+
+    def build_ui(self):
+        top = ttk.Frame(self.root, padding=10)
+        top.pack(fill=tk.X)
+        ttk.Button(top, text="Сканировать", command=self.scan).pack(side=tk.LEFT, padx=3)
+        ttk.Button(top, text="Копировать отчет", command=self.copy_text).pack(side=tk.LEFT, padx=3)
+        ttk.Button(top, text="Сохранить JSON", command=self.save_json).pack(side=tk.LEFT, padx=3)
+        ttk.Button(top, text="Запомнить устройство", command=self.learn_device).pack(side=tk.LEFT, padx=3)
+        ttk.Button(top, text="Маркировка чипов", command=self.show_marking_guide).pack(side=tk.LEFT, padx=3)
+        ttk.Button(top, text="Реанимация", command=self.rescue_device).pack(side=tk.LEFT, padx=3)
+        ttk.Button(top, text="Открыть прошивку", command=self.open_firmware).pack(side=tk.LEFT, padx=3)
+        self.btn_upd = ttk.Button(top, text="Обновить базу", command=lambda: self.update_db_online(silent=False))
+        self.btn_upd.pack(side=tk.RIGHT)
+        self.lbl_status = ttk.Label(top, text="")
+        self.lbl_status.pack(side=tk.RIGHT, padx=10)
+
+        lbl_w = ttk.Label(self.root, text="Журнал наблюдателя USB (ловит подключения и отвалы):")
+        lbl_w.pack(fill=tk.X, padx=10)
+        self.journal = scrolledtext.ScrolledText(self.root, height=5, font=("Consolas", 9),
+                                                 bg="#f5f5f5")
+        self.journal.pack(fill=tk.X, padx=10, pady=(0, 5))
+
+        cols = ("name", "vid", "pid", "drive", "serial")
+        self.tree = ttk.Treeview(self.root, columns=cols, show="headings", height=6)
+        self.tree.heading("name", text="Устройство")
+        self.tree.heading("vid", text="VID")
+        self.tree.heading("pid", text="PID")
+        self.tree.heading("drive", text="Диск")
+        self.tree.heading("serial", text="Серийный номер")
+        self.tree.column("name", width=310)
+        self.tree.column("vid", width=70, anchor=tk.CENTER)
+        self.tree.column("pid", width=70, anchor=tk.CENTER)
+        self.tree.column("drive", width=150, anchor=tk.CENTER)
+        self.tree.column("serial", width=240)
+        self.tree.pack(fill=tk.BOTH, expand=True, padx=10, pady=5)
+        self.tree.bind("<<TreeviewSelect>>", self.on_select)
+
+        self.txt = scrolledtext.ScrolledText(self.root, height=14, font=("Consolas", 10),
+                                             bg="#1e1e1e", fg="#d4d4d4")
+        self.txt.pack(fill=tk.BOTH, expand=True, padx=10, pady=(0, 10))
+        self.refresh_db_status()
+
+    # ---------- Сканирование ----------
+
+    def scan(self):
+        if self.scanning:
+            return
+        self.scanning = True
+        try:
+            for item in self.tree.get_children():
+                self.tree.delete(item)
+            self.devices.clear()
+            self.txt.delete(1.0, tk.END)
+            c = wmi.WMI()
+            usb_list = c.Win32_PnPEntity(PNPClass="USB")
+            disk_list = c.Win32_DiskDrive(InterfaceType="USB")
+            disks = []
+            for d in disk_list:
+                dev_id = d.DeviceID or ""
+                if dev_id and not dev_id.startswith(RAW_PATH_PREFIX):
+                    dev_id = RAW_PATH_PREFIX + dev_id
+                disks.append({
+                    "used": False,
+                    "pnp": (d.PNPDeviceID or "").upper(),
+                    "id": dev_id,
+                    "model": d.Model or "USB Disk",
+                    "gb": round(int(d.Size) / (1024**3), 2) if d.Size else 0.0,
+                    "parts": d.Partitions or 0,
+                    "fw": d.FirmwareRevision or "N/A",
+                })
+            v_db = self.db.get("vendors", {})
+            c_db = self.db.get("controllers", {})
+            n_db = self.db.get("nand_vendors", {})
+            learned = self.db.get("learned", {})
+            chip_info = dict(CHIP_INFO_DB)
+            chip_info.update(self.db.get("chip_info", {}))
+            for dev in usb_list:
+                did = dev.DeviceID or ""
+                mv = re.search(r"VID_([0-9A-Fa-f]{4})", did)
+                mp = re.search(r"PID_([0-9A-Fa-f]{4})", did)
+                if not mv or not mp:
+                    continue
+                vid = mv.group(1).upper()
+                pid = mp.group(1).upper()
+                parts = did.split("\\")
+                serial = parts[-1] if len(parts) > 2 else "Нет"
+                clean_ser = serial.split("&")[0].upper() if "&" not in serial else ""
+                if "&" in serial:
+                    serial = "Системный ID"
+                linked = None
+                is_stor = ("ЗАПОМИНАЮЩЕЕ" in (dev.Name or "").upper()
+                           or "MASS STORAGE" in (dev.Name or "").upper()
+                           or "USBSTOR" in (dev.Service or "").upper())
+                if len(clean_ser) >= 4:
+                    for d in disks:
+                        if not d["used"] and clean_ser in d["pnp"]:
+                            linked = d
+                            d["used"] = True
+                            break
+                if not linked and is_stor:
+                    for d in disks:
+                        if not d["used"]:
+                            linked = d
+                            d["used"] = True
+                            break
+                ll = query_lowlevel(linked["id"], vid, n_db,
+                                    claimed_gb=linked["gb"]) if linked else None
+                hint = c_db.get(f"{vid}:{pid}", "Не найдено в базе")
+                final_chip = f"{ll['chip']} ({hint})" if (ll and ll.get("chip")) else hint
+                tool, tool_src = recommend_mptool(vid, final_chip, pid)
+                vid_verdict, _fam = assess_vid(vid, pid, dev.Name, c_db)
+                item_data = {
+                    "name": dev.Name or "USB Device",
+                    "vid": vid,
+                    "pid": pid,
+                    "vendor": v_db.get(vid, dev.Manufacturer or "Неизвестно"),
+                    "serial": serial,
+                    "chip": final_chip,
+                    "tool": tool,
+                    "tool_src": tool_src,
+                    "did": did,
+                    "disk": linked,
+                    "ll": ll,
+                    "learned": learned.get(f"{vid}:{pid}"),
+                    "chip_info": chip_info.get(f"{vid}:{pid}"),
+                    "vid_verdict": vid_verdict,
+                    "family": _fam,
+                    "max_current": get_max_current_ma(vid, pid),
+                }
+                self.devices.append(item_data)
+                self.tree.insert("", tk.END, iid=str(len(self.devices) - 1), values=(
+                    item_data["name"], vid, pid,
+                    linked["model"] if linked else "—",
+                    serial,
+                ))
+        except Exception as e:
+            self.journal_write(f"Ошибка сканирования: {e}")
+        finally:
+            self.scanning = False
+
+    # ---------- Отчёт ----------
+
+    def format_report(self, d):
+        disk = d.get("disk")
+        ll = d.get("ll") or {}
+        learned = d.get("learned") or {}
+        chip_info = d.get("chip_info") or {}
+
+        ctrl_vendor = learned.get("controller_vendor") or chip_info.get("controller_vendor")
+        ctrl_part = learned.get("controller_part") or chip_info.get("controller_part")
+        ctrl_fw = learned.get("fw") or chip_info.get("fw") or ll.get("fw")
+
+        flash_line = learned.get("flash_line")
+        if not flash_line:
+            fid_manual = learned.get("flash_id")
+            if fid_manual and re.fullmatch(r"[0-9A-F?]{6,12}", fid_manual):
+                try:
+                    fb = bytes.fromhex(fid_manual.replace("?", "0")[:12])
+                except ValueError:
+                    fb = None
+                if fb:
+                    flash = decode_flash_id(fb, self.db.get("nand_vendors", {}))
+                    if flash and flash.get("fl_line"):
+                        flash_line = flash["fl_line"]
+        if not flash_line and ll.get("flash") and ll["flash"].get("fl_line"):
+            flash_line = ll["flash"]["fl_line"]
+
+        _v, fam = assess_vid(d["vid"], d["pid"], d["name"], self.db.get("controllers", {}))
+        links = get_firmware_links(fam)
+        remote_links = self.db.get("firmware_links", {})
+        if fam and fam in remote_links:
+            val = remote_links[fam]
+            if isinstance(val, str):
+                links = [("Из базы репозитория", val)] + links
+        links_str = "; ".join(f"{n}: {u}" for n, u in links)
+
+        lines = ["=" * 76,
+                 f"Description        : {d['name']} ({(disk or {}).get('model', 'USB Flash Disk')})",
+                 "Device Type        : Mass Storage Device",
+                 f"ID устройства      : {d['did']}",
+                 f"Производитель USB  : {d['vendor']}",
+                 f"USB Device ID      : VID = {d['vid']} PID = {d['pid']}",
+                 f"Серийный номер     : {d['serial']}",
+                 f"Проверка VID       : {d.get('vid_verdict', '—')}"]
+
+        mc = d.get("max_current")
+        if mc:
+            lines.append(f"Max Current        : {mc} mA")
+        else:
+            lines.append("Max Current        : — (для этой строки установите pyusb: pip install pyusb)")
+
+        if disk:
+            lines += [f"Диск               : {disk['model']} ({disk['gb']} GB, разделов: {disk['parts']})",
+                      f"Device Revision    : {disk['fw']}"]
+        lines.append("-" * 76)
+
+        if ctrl_vendor or ctrl_part:
+            lines.append(f"Controller Vendor     : {ctrl_vendor or '—'}")
+            part_line = ctrl_part or "—"
+            if ctrl_fw:
+                part_line += f" - F/W {ctrl_fw}"
+            lines.append(f"Controller Part-Number: {part_line}")
+        elif ll.get("chip"):
+            lines.append("Controller Vendor     : (из вендорной команды)")
+            lines.append(f"Controller Part-Number: {ll['chip']}")
+        elif d.get("chip") and d["chip"] != "Не найдено в базе":
+            lines.append("Controller Vendor     : (по базе VID:PID)")
+            lines.append(f"Controller Part-Number: {d['chip']}")
+        else:
+            lines.append("Controller Part-Number: не определён (см. «Маркировка чипов» или вставьте данные из ChipGenius)")
+
+        if flash_line:
+            lines.append(f"Flash ID code      : {flash_line}")
+            fid_key_for_extra = (learned.get("flash_id") or "")[:8]
+            if not fid_key_for_extra and ll.get("flash"):
+                fid_key_for_extra = (ll["flash"]["fl_line"].split(" ")[0])[:8]
+            for blk in flash_extra_blocks(fid_key_for_extra):
+                lines.append(blk)
+        elif ll.get("probe"):
+            lines.append(f"Flash ID code      : не определён ({ll['probe']}; Flash ID не найден)")
+        elif ll.get("error"):
+            lines.append(f"Flash ID code      : {ll['error']}")
+        else:
+            lines.append("Flash ID code      : не определён")
+
+        if ll.get("real_gb") is not None:
+            lines.append(f"Реальный объём     : {ll['real_gb']} GB (по READ CAPACITY)")
+            if ll.get("capacity_note"):
+                lines.append(f"Сверка объёма      : {ll['capacity_note']}")
+
+        cap = ll.get("capacity")
+        if cap:
+            lines.append(f"Проверка ёмкости   : заявлено {cap['claimed_gb']} GB — {cap['verdict']}")
+            for det in cap.get("details", []):
+                lines.append(f"                     {det}")
+
+        if ll.get("probe"):
+            lines.append(f"Вендорная команда  : {ll['probe']}")
+        if ll.get("dump"):
+            lines.append(f"Dump (64 байта)    : {ll['dump']}")
+
+        rescue = ll.get("rescue") if isinstance(ll, dict) else None
+        if rescue:
+            lines.append("-" * 76)
+            lines.append("РЕЖИМ РЕАНИМАЦИИ:")
+            for name, res in rescue:
+                lines.append(f"  {name:<22}: {res}")
+
+        lines += ["-" * 76,
+                  f"Рекомендуемая утилита: {d['tool']}",
+                  f"Где скачать          : {d.get('tool_src', SEARCH_HINT)}",
+                  f"Ссылки на прошивки   : {links_str}",
+                  "                     (кнопка «Открыть прошивку» запустит браузер)",
+                  "=" * 76, ""]
+        return "\n".join(lines)
+
+    def on_select(self, event=None):
+        sel = self.tree.selection()
+        if not sel:
+            return
+        self.txt.delete(1.0, tk.END)
+        try:
+            idx = int(sel[0])
+            self.txt.insert(tk.END, self.format_report(self.devices[idx]))
+        except (ValueError, IndexError):
+            pass
+
+    def copy_text(self):
+        text = self.txt.get(1.0, tk.END).strip()
+        if not text:
+            return
+        self.root.clipboard_clear()
+        self.root.clipboard_append(text)
+        self.root.update()
+
+    def save_json(self):
+        if not self.devices:
+            return
+        path = filedialog.asksaveasfilename(
+            defaultextension=".json", filetypes=[("JSON", "*.json")],
+            initialfile="report.json",
+        )
+        if not path:
+            return
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(self.devices, f, ensure_ascii=False, indent=2, default=str)
+        except Exception as e:
+            messagebox.showerror("Ошибка сохранения", str(e))
+
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    app = ModernChipGenius(root)
+    root.mainloop()
