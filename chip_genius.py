@@ -406,28 +406,6 @@ def flash_extra_blocks(fid_key):
     return blocks
 
 
-try:
-    import usb.core
-    USB_CORE_OK = True
-except Exception:
-    USB_CORE_OK = False
-
-
-def get_max_current_ma(vid, pid):
-    """Ток из дескриптора конфигурации USB (bMaxPower x 2 мА)."""
-    if not USB_CORE_OK:
-        return None
-    try:
-        dev = usb.core.find(idVendor=int(vid, 16), idProduct=int(pid, 16))
-        if dev is None:
-            return None
-        for cfg in dev:
-            return cfg.bMaxPower * 2
-    except Exception:
-        return None
-    return None
-
-
 # ---------- Низкоуровневый доступ ----------
 
 RAW_PATH_PREFIX = "\\\\.\\"
@@ -442,6 +420,11 @@ FILE_BEGIN = 0
 IOCTL_SCSI_PASS_THROUGH_DIRECT = 0x4D014
 SCSI_IOCTL_DATA_IN = 1
 IOCTL_DISK_GET_LENGTH_INFO = 0x0007405C
+
+# Max Current через SetupAPI: без pyusb и libusb
+CM_DRP_ADDRESS = 0x19
+GUID_DEVINTERFACE_USB_HUB = "f18a0e88-c30c-11d0-8b2b-00aa003026a4"
+IOCTL_USB_GET_DESCRIPTOR_FROM_NODE_CONNECTION = 0x00220034
 
 
 class SCSI_PASS_THROUGH_DIRECT(ctypes.Structure):
@@ -485,7 +468,7 @@ def is_admin():
 
 
 def fetch_url_text(url, timeout=15):
-    req = urllib.request.Request(url, headers={"User-Agent": "ModernChipGenius/7.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "ModernChipGenius/7.1"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.read().decode("utf-8", errors="replace")
 
@@ -546,6 +529,91 @@ def read_capacity(handle):
     if block_size == 0 or last_lba == 0:
         return None
     return last_lba, block_size
+
+
+# ---------- Max Current: дескриптор конфигурации через SetupAPI ----------
+
+def _cm_get_address(devinst):
+    cfg = ctypes.windll.cfgmgr32
+    val = wintypes.DWORD(0)
+    size = wintypes.DWORD(4)
+    ok = cfg.CM_Get_DevNode_Registry_PropertyW(devinst, wintypes.ULONG(CM_DRP_ADDRESS),
+                                               None, ctypes.byref(val),
+                                               ctypes.byref(size), 0)
+    return val.value if ok == 0 else None
+
+
+def _cm_get_parent_device_id(devinst):
+    cfg = ctypes.windll.cfgmgr32
+    parent = ctypes.c_ulong(0)
+    if cfg.CM_Get_Parent(ctypes.byref(parent), devinst, 0) != 0:
+        return None
+    buf = ctypes.create_unicode_buffer(512)
+    if cfg.CM_Get_Device_IDW(parent, buf, 512, 0) != 0:
+        return None
+    return buf.value
+
+
+def get_max_current_ma(vid, pid, did=None):
+    """Ток из дескриптора конфигурации USB (bMaxPower x 2 мА для USB 2.0, x 8 для USB 3.0+).
+
+    Работает без pyusb: находим хаб через CfgMgr32 и запрашиваем дескриптор напрямую.
+    """
+    cfg = ctypes.windll.cfgmgr32
+    kernel32 = ctypes.windll.kernel32
+    devinst = ctypes.c_ulong(0)
+    if not did:
+        return None
+    if cfg.CM_Locate_DevNodeW(ctypes.byref(devinst), did, 0) != 0:
+        return None
+
+    # Порт на родительском хабе: свойство Address, иначе — число после последнего "&" в ID
+    port = _cm_get_address(devinst)
+    if not port:
+        m = re.search(r"&([0-9]+)$", did)
+        if m:
+            port = int(m.group(1))
+        else:
+            return None
+
+    hub_id = _cm_get_parent_device_id(devinst)
+    if not hub_id:
+        return None
+    hub_path = ("\\\\?\\" + hub_id.replace("\\", "#").lower()
+                + "#{" + GUID_DEVINTERFACE_USB_HUB + "}")
+
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    hub = kernel32.CreateFileW(hub_path, GENERIC_READ | GENERIC_WRITE,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE, None,
+                               OPEN_EXISTING, 0, None)
+    if hub in (INVALID_HANDLE_VALUE, 0xFFFFFFFFFFFFFFFF):
+        return None
+    try:
+        def get_desc(wvalue, length):
+            req = ctypes.create_string_buffer(12 + length)
+            ctypes.memmove(req, ctypes.byref(wintypes.DWORD(port)), 4)
+            setup = bytes([0x80, 0x06, wvalue & 0xFF, (wvalue >> 8) & 0xFF,
+                           0x00, 0x00, length & 0xFF, (length >> 8) & 0xFF])
+            ctypes.memmove(ctypes.byref(req, 4), setup, 8)
+            ret = wintypes.DWORD(0)
+            ok = kernel32.DeviceIoControl(
+                hub, IOCTL_USB_GET_DESCRIPTOR_FROM_NODE_CONNECTION,
+                req, 12 + length, req, 12 + length, ctypes.byref(ret), None)
+            if not ok:
+                return None
+            return req.raw[12:12 + ret.value]
+
+        dev_desc = get_desc(0x0100, 18)
+        cfg_desc = get_desc(0x0200, 64)
+        if not cfg_desc or len(cfg_desc) < 9:
+            return None
+        mult = 2
+        if dev_desc and len(dev_desc) >= 10:
+            bcd_usb = dev_desc[8] | (dev_desc[9] << 8)
+            mult = 8 if bcd_usb >= 0x0300 else 2
+        return cfg_desc[8] * mult
+    finally:
+        kernel32.CloseHandle(hub)
 
 
 # ---------- Пул вендорных команд ----------
@@ -923,7 +991,7 @@ class ModernChipGenius:
     def __init__(self, root):
         self.root = root
         badge = "[Администратор]" if is_admin() else "[Обычный режим]"
-        self.root.title(f"Modern ChipGenius v7.0 {badge}")
+        self.root.title(f"Modern ChipGenius v7.1 {badge}")
         self.root.geometry("980x840")
         self.db = self.load_db()
         self.devices = []
@@ -1354,7 +1422,7 @@ class ModernChipGenius:
                     "chip_info": chip_info.get(f"{vid}:{pid}"),
                     "vid_verdict": vid_verdict,
                     "family": _fam,
-                    "max_current": get_max_current_ma(vid, pid),
+                    "max_current": get_max_current_ma(vid, pid, did),
                 }
                 self.devices.append(item_data)
                 self.tree.insert("", tk.END, iid=str(len(self.devices) - 1), values=(
@@ -1418,7 +1486,7 @@ class ModernChipGenius:
         if mc:
             lines.append(f"Max Current        : {mc} mA")
         else:
-            lines.append("Max Current        : — (для этой строки установите pyusb: pip install pyusb)")
+            lines.append("Max Current        : — (хаб не открылся; запустите от Администратора)")
 
         if disk:
             lines += [f"Диск               : {disk['model']} ({disk['gb']} GB, разделов: {disk['parts']})",
