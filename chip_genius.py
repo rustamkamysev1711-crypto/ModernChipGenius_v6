@@ -41,37 +41,113 @@ UPDATE_INTERVAL_DAYS = 7
 # ---------- Рекомендации утилит прошивания ----------
 
 CHIP_TOOLS_DB = {
+    # Phison
+    "PS2251-01": "Phison MPALL v3.72.0B",
+    "PS2251-02": "Phison MPALL v3.72.0B",
+    "PS2251-03": "Phison MPALL v3.63.0C",
+    "PS2251-05": "Phison MPALL v3.72.0B / UPtool v2.092",
+    "PS2251-06": "Phison MPALL v3.63.0C",
     "PS2251-07": "Phison MPALL v3.72.0B или MPALL_F1 7E_DD 5.03.0A (сборка по тегу контроллера)",
     "PS2251-09": "Phison ST-Tool v3.80+ / UPtool v2.093",
+    "PS2251-11": "Phison MPALL v5.03.0A (12-bit ECC)",
+    "PS2251-13": "Phison MPALL v5.03.0A",
+    "PS2251-17": "Phison ST-Tool v3.80+ (серия PS2317, USB 3.2)",
+    "PS2251-33": "Phison MPALL v3.72.0B",
+    "PS2251-61": "Phison MPALL v3.72.0B",
     "PS2251-67": "Phison MPALL v3.63.0C / UPtool v2.070",
     "PS2251-68": "Phison MPALL v3.72.0B / UPtool v2.092",
     "PS2251-70": "Phison ST-Tool v3.78+ / Phison Format & Restore v3.21",
-    "PS2251-61": "Phison MPALL v3.72.0B",
     "PS2231": "Phison UPTool v2.06x / MPALL v2.x (старая серия PS2231)",
     "PS2233": "Phison UPTool v2.093",
+    "PS2303": "Phison MPALL v5.03.0A",
     "PS2307": "Phison ST-Tool v3.71 / Phison MPALL v5.03.0A",
     "PS2309": "Phison ST-Tool v3.81+ / Phison Format & Restore",
+    "PS2317": "Phison ST-Tool v3.80+ (USB 3.2)",
+    # Silicon Motion
+    "SM3252": "SMI MPTool V2.5.27",
     "SM3255": "SMI MPTool V2.03.58 / V2.5.27",
     "SM3257": "SMI MPTool V2.5.42 / V2.5.54 (Star_SM3257ENAA/ENLT)",
+    "SM3259": "SMI MPTool V2.5.42+",
+    "SM3261": "SMI MPTool V2.5.54+",
     "SM3267": "SMI MPTool V2.5.62+ / Dyna MPTool",
     "SM3268": "SMI MPTool Q0118 / S0418+",
+    "SM3271": "SMI MPTool V2.5.62+ / UMPTool",
+    "SM3280": "SMI MPTool V2.5.62+",
     "SM3281": "SMI MPTool U0518 / V1227+",
+    "SM3305": "SMI MPTool V2.5.62+",
+    # Alcor Micro
     "AU6989SN": "AlcorMP: 140806.MD_6989SNL → 15.09.15 → 16.11.01.MD → 17.10.30.MD → AlcorU2MP 20.09.16.MD",
+    "AU6989SNL": "AlcorMP 140806.MD_6989SNL (стартовая для серии 6989)",
+    "AU6998SN": "AlcorMP (серия 6989/6998, версия по чип-коду)",
+    "AU6999SN": "AlcorU2MP 20.09.16.MD и новее",
+    "AU9330": "AlcorMP (картридеры Alcor)",
     "SC908SN": "AlcorMP: 140806.MD_6989SNL → 15.09.15 → 16.11.01.MD → 17.10.30.MD → AlcorU2MP 20.09.16.MD",
+    # Chipsbank
+    "CBM2090": "APTool / CBM209X UMPTool (серия 2090)",
+    "CBM2091": "APTool / CBM209X UMPTool (серия 2090)",
+    "CBM2092": "APTool / CBM209X UMPTool",
+    "CBM2093": "APTool / CBM209X UMPTool",
+    "CBM2098": "CBM2098 UMPTool / MPTool",
+    "CBM2099": "CBM2099 UMPTool / APTool",
+    "CBM2198": "CBM2198A UMPTool / MPTool",
+    "CBM2199": "CBM2199A UMPTool / MPTool",
+    # Innostor
+    "IS902": "Innostor MPTool v1.5x (USB 2.0)",
+    "IS903": "Innostor MPTool v1.4.x / v1.5.x (USB 3.0)",
+    "IS916": "Innostor MPTool (серия 916)",
+    "IS917": "Innostor MPTool (серия 917)",
+    "IS918": "Innostor MPTool (серия 918)",
+    "IS919": "Innostor MPTool (серия 919)",
+    # USBest / OTi
+    "UT161": "USBest UT161 ProdTool",
+    "UT165": "USBest UT165 MPTool v1.65.x",
+    "UT166": "USBest UT166 ProdTool",
+    # Skymedi
+    "SK6211": "Skymedi SK6211 MPTool",
+    "SK6281": "Skymedi SK6281 MPTool",
+    # Maxio
+    "MAS0902": "Maxio MPTool (USB-MP)",
+    "MAS1102": "Maxio MPTool (USB-MP)",
+    # Realtek
+    "RTL9210": "Realtek MPTool / RTL9210B Firmware Updater (бридж NVMe/SATA)",
+    "RTS5116": "Realtek MPTool (картридеры/флеш)",
+    # JMicron (бриджи — обновление прошивки)
+    "JMS539": "JMicron FW Update Tool",
+    "JMS566": "JMicron FW Update Tool",
+    "JMS578": "JMicron JMS578 FW Update Tool",
+    "JMS583": "JMicron JMS583 FW Update Tool",
+    # ASMedia (бриджи)
+    "ASM1051": "ASMedia MPTool / FW Update (бридж SATA)",
+    "ASM1053": "ASMedia MPTool / FW Update (бридж SATA)",
+    "ASM1153": "ASMedia MPTool (USB 3.0 to SATA)",
+    "ASM2335": "ASMedia MPTool",
+    "ASM2351": "ASMedia MPTool (USB to NVMe)",
+    "ASM2362": "ASMedia MPTool (USB 3.1 Gen2 to NVMe)",
+    "ASM2364": "ASMedia MPTool (USB 3.2 to NVMe)",
 }
 
 PID_TOOLS_DB = {
     "13FE:3200": "Phison UPTool v2.06x / MPALL v2.x (старая серия PS2231/PS2251)",
+    "13FE:3E00": "Phison MPALL v3.72.0B (PS2251-61/67)",
+    "13FE:4100": "Phison MPALL v3.72.0B (PS2251-67/68)",
     "13FE:5200": "Phison MPALL v3.63.0C / UPtool v2.070",
     "13FE:5500": "Phison MPALL v3.72.0B / UPtool v2.092",
     "13FE:6300": "Phison ST-Tool v3.78+ / MPALL v5.03.0A",
+    "13FE:1D00": "Phison MPALL (контроллер в MP-режиме)",
     "090C:1000": "SMI MPTool V2.5.x",
     "090C:3000": "SMI MPTool V2.5.42+ (Boot Mode)",
     "058F:6387": "AlcorMP 17.x / 19.x",
+    "058F:6335": "AlcorMP (AU6989/AU6998)",
+    "058F:6362": "Alcor Boot Mode: AlcorMP / вход Pad-Hole",
+    "058F:6391": "AlcorMP 17.x+ (AU6999)",
     "058F:1234": "Alcor AU6989SN: пробуйте по порядку AlcorMP(140806.MD)_6989SNL, "
                  "затем AlcorMP 15.09.15 → 16.11.01.MD → 17.10.30.MD → AlcorU2MP 20.09.16.MD",
     "0951:1666": "Kingston DataTraveler 3.0: Phison MPALL v3.72.0B или ST-Tool",
     "0951:1600": "Kingston: MPALL / ST-Tool — смотрите тег контроллера в отчёте",
+    "0781:5567": "SanDisk Cruzer Blade (SMI SM3257ENLT): SMI MPTool",
+    "0781:5581": "SanDisk Ultra/Extreme (Phison): MPALL / ST-Tool",
+    "8564:1000": "Transcend JetFlash: внутри Phison/SMI — смотрите тег чипа",
+    "05DC:A800": "Lexar: чаще Phison — MPALL по тегу контроллера",
 }
 
 VID_TOOLS_DB = {
@@ -81,9 +157,22 @@ VID_TOOLS_DB = {
     "058F": "Alcor: версии подбирают по чип-коду — для 6989SN начинайте с AlcorMP(140806.MD)_6989SNL",
     "1F75": "Innostor: MPTool (903/916/917/918)",
     "1E3D": "Chipsbank: APTool / CBM209X UMPTool",
+    "1287": "Chipsbank (второй VID): APTool / CBM209X UMPTool",
     "0BDA": "Realtek: UMPtool / RTL9210 Firmware Updater",
     "152D": "JMicron: JMS583/JMS578 FW Update Tool",
     "174C": "ASMedia: ASM2362/ASM2364 MPTool",
+    "1307": "USBest/OTi: UT165 MPTool / UT166 ProdTool",
+    "0D49": "Skymedi: SK6211/SK6281 MPTool",
+    "05DC": "Lexar: чаще Phison/SMI — по тегу чипа",
+    "8564": "Transcend: Phison/SMI/Chipsbank — по тегу чипа",
+    "0DD8": "Netac: фирменные утилиты Netac / Maxio MPTool",
+    "3538": "Sony: Phison/SMI — по тегу чипа",
+    "1005": "Apacer: Phison/SMI — по тегу чипа",
+    "0781": "SanDisk: SMI/Phison — по тегу чипа",
+    "0930": "Toshiba TransMemory: чаще SMI/Phison",
+    "2109": "VIA Labs: VL71x FW Update Tool (хабы и бриджи)",
+    "0BC2": "Seagate: бридж ASMedia/JMicron — обновление прошивки бокса",
+    "1058": "Western Digital: готовый диск — перепрошиванию утилитами не подлежит",
 }
 
 SEARCH_HINT = "Где взять: usbdev.ru (раздел «Файлы»), flashboot.ru — поиск по VID/PID или тегу контроллера"
@@ -131,8 +220,26 @@ FIRMWARE_LINKS_DB = {
     "Innostor": [
         ("usbdev.ru — файлы Innostor", "https://www.usbdev.ru/files/innostor/"),
     ],
+    "USBest/OTi (UT165)": [
+        ("usbdev.ru — поиск по UT165", "https://www.usbdev.ru/?s=UT165"),
+    ],
+    "Skymedi": [
+        ("usbdev.ru — поиск по Skymedi", "https://www.usbdev.ru/?s=skymedi"),
+    ],
     "Kingston": [
         ("usbdev.ru — поиск по Kingston", "https://www.usbdev.ru/?s=kingston"),
+    ],
+    "SanDisk": [
+        ("usbdev.ru — поиск по SanDisk", "https://www.usbdev.ru/?s=sandisk"),
+    ],
+    "Transcend": [
+        ("usbdev.ru — поиск по Transcend", "https://www.usbdev.ru/?s=transcend"),
+    ],
+    "Lexar": [
+        ("usbdev.ru — поиск по Lexar", "https://www.usbdev.ru/?s=lexar"),
+    ],
+    "Netac": [
+        ("usbdev.ru — поиск по Netac", "https://www.usbdev.ru/?s=netac"),
     ],
 }
 FIRMWARE_LINKS_FALLBACK = [
@@ -152,9 +259,13 @@ def get_firmware_links(family):
 
 VID_FAMILIES = {
     "13FE": "Phison", "058F": "Alcor Micro", "090C": "Silicon Motion (SMI)",
-    "1F75": "Innostor", "1E3D": "Chipsbank", "0BDA": "Realtek",
-    "152D": "JMicron", "174C": "ASMedia", "0951": "Kingston",
-    "0781": "SanDisk", "048D": "ITE",
+    "1F75": "Innostor", "1E3D": "Chipsbank", "1287": "Chipsbank (второй VID)",
+    "0BDA": "Realtek", "152D": "JMicron", "174C": "ASMedia", "0951": "Kingston",
+    "0781": "SanDisk", "048D": "ITE", "1307": "USBest/OTi (UT165)",
+    "0D49": "Skymedi", "05DC": "Lexar", "8564": "Transcend",
+    "0DD8": "Netac", "3538": "Sony", "1005": "Apacer",
+    "2109": "VIA Labs (хабы/бриджи)", "0BC2": "Seagate (бридж)",
+    "1058": "Western Digital", "0930": "Toshiba",
 }
 GENERIC_STRINGS = ("GENERIC", "MASS STORAGE", "USB FLASH", "FLASH DISK", "USB DISK")
 
@@ -217,6 +328,21 @@ MARKING_GUIDE = {
         "nand": "H27U..., TH58..., MT29F...",
         "action": "Утилита — Innostor MPTool для вашей серии (903/916/917/918).",
     },
+    "USBest/OTi (UT165)": {
+        "controller": "Маркировка UT161/UT165/UT166 (мелкий чип, часто под текстильной наклейкой).",
+        "nand": "H27U..., TH58..., K9..., MT29F...",
+        "action": "Утилита — USBest UT165 MPTool / UT166 ProdTool (версия по маркировке).",
+    },
+    "Skymedi": {
+        "controller": "Маркировка SK6211, SK6281 (начинается с SK62/SK63).",
+        "nand": "H27U..., TH58..., K9..., MT29F...",
+        "action": "Утилита — Skymedi MPTool соответствующего семейства.",
+    },
+    "Netac": {
+        "controller": "У фирменных Netac часто свой контроллер (маркировка NT...) или Maxio MAS0902/MAS1102.",
+        "nand": "H27U..., TH58..., MT29F..., YMTC FGB...",
+        "action": "Утилита — Netac MPTool или Maxio MPTool (по маркировке контроллера).",
+    },
     "Неизвестно": {
         "controller": "Сфотографируйте плату и самую крупную маркировку на чипах — по ней опознают "
                       "на usbdev.ru (раздел «Определение контроллера»).",
@@ -278,23 +404,47 @@ DEFAULT_DATABASE = {
         "174C": "ASMedia Technology Inc.",
         "1F75": "Innostor Technology Corporation",
         "1E3D": "Chipsbank Microelectronics Co., Ltd",
+        "1287": "Chipsbank Microelectronics (второй VID)",
+        "1307": "Integrated Circuit Solution / USBest (UT165)",
+        "0D49": "Skymedi Corporation",
+        "05DC": "Lexar Media",
+        "8564": "Transcend Information, Inc.",
+        "0DD8": "Netac Technology Co., Ltd",
+        "3538": "Sony Corporation",
+        "1005": "Apacer Technology Inc.",
+        "2109": "VIA Labs, Inc.",
+        "0BC2": "Seagate Technology LLC",
+        "1058": "Western Digital Technologies",
+        "0930": "Toshiba Corporation",
     },
     "controllers": {
         "13FE:3200": "Phison PS2231 / PS2251 (старая серия, USB 2.0)",
+        "13FE:1D00": "Phison (MP-режим контроллера)",
+        "13FE:3E00": "Phison PS2251-61 / PS2251-67",
+        "13FE:4100": "Phison PS2251-67 / PS2251-68",
         "13FE:5200": "Phison PS2251-67 / PS2251-68 / PS2251-07",
         "13FE:5500": "Phison PS2251-07 / PS2251-09 (USB 3.0)",
         "13FE:6300": "Phison PS2251-17 / PS2317 (USB 3.2)",
-        "13FE:3E00": "Phison PS2251-61 / PS2251-67",
-        "13FE:4100": "Phison PS2251-67 / PS2251-68",
         "0951:1600": "Kingston DataTraveler (контроллер смотрите в низкоуровневом отчёте)",
         "0951:1666": "Kingston DataTraveler 3.0 (часто Phison PS2251)",
         "090C:1000": "Silicon Motion SM3257 / SM3267 / SM3281",
         "090C:3000": "Silicon Motion SM3255AA / SM3257ENLT (ISP/Boot Mode)",
         "058F:6387": "Alcor AU6989SN / AU6998SN",
+        "058F:6335": "Alcor AU6989 / AU6998 (перезаливка)",
+        "058F:6362": "Alcor Boot Mode (AU6989)",
+        "058F:6391": "Alcor AU6999",
         "058F:1234": "Alcor SC908SN / AU6989SN (Generic USB Flash Disk, сборные флешки)",
+        "1307:1169": "USBest UT165 (старые дешёвые флешки)",
+        "0D49:8211": "Skymedi SK6211 / SK6281 (сборные флешки)",
+        "0781:5567": "SanDisk Cruzer Blade (SMI SM3257ENLT)",
+        "0781:5581": "SanDisk Ultra (Phison PS2251)",
+        "8564:1000": "Transcend JetFlash (внутри Phison/SMI/Chipsbank)",
+        "0DD8:0522": "Netac (фирменный контроллер или Maxio)",
         "0BDA:9210": "Realtek RTL9210 / RTL9210B (USB 3.2 to NVMe/SATA Bridge)",
         "152D:0583": "JMicron JMS583 (USB 3.1 Gen2 to NVMe Bridge)",
         "174C:2362": "ASMedia ASM2362 (USB 3.1 Gen2 to NVMe Bridge)",
+        "174C:55AA": "ASMedia ASM2351 / ASM2335 (бриджи)",
+        "2109:0711": "VIA Labs VL711 / VL715 (USB-бридж)",
     },
     "nand_vendors": {
         "98": "Kioxia (Toshiba)",
@@ -321,6 +471,14 @@ DEFAULT_DATABASE = {
         "EA": "Elite Semiconductor (ESMT)",
         "3D": "Nexcom / OEM-перепрошивки",
         "19": "Spectek (дочерн. Micron)",
+        "8F": "Toshiba (стар. маркировка TC58)",
+        "F1": "Toshiba/Spectek (перезаливка)",
+        "DA": "Winbond Electronics",
+        "CA": "ESMT / GigaDevice (SPI)",
+        "BF": "SST (SPI, картридеры)",
+        "1F": "Atmel / Adesto (SPI, мелкая электроника)",
+        "EF": "Winbond (SPI NOR, совм. с Sanyo)",
+        "EF2": "Macronix SPI",
     },
     "firmware_links": {},
     "learned": {},
@@ -332,6 +490,7 @@ DEFAULT_DATABASE = {
 ONFI_DENSITY_LO = {
     0x0: None, 0x1: 1, 0x2: 2, 0x3: 4, 0x4: 8, 0x5: 16,
     0x6: 32, 0x7: 64, 0x8: 128, 0x9: 256, 0xA: 512,
+    0xB: 1024, 0xC: 2048, 0xD: 4096,
 }
 ONFI_DENSITY_HI = {
     0x0: None, 0x1: 128, 0x2: 256, 0x3: 512, 0x4: 1024,
@@ -468,7 +627,7 @@ def is_admin():
 
 
 def fetch_url_text(url, timeout=15):
-    req = urllib.request.Request(url, headers={"User-Agent": "ModernChipGenius/7.1"})
+    req = urllib.request.Request(url, headers={"User-Agent": "ModernChipGenius/7.2"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.read().decode("utf-8", errors="replace")
 
@@ -628,14 +787,19 @@ VENDOR_CDB_POOL = [
     ("Alcor #3", [0x06, 0x02, 0x21, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00], (0,)),
     ("Chipsbank #1", [0xCB, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00], (0,)),
     ("Innostor #1", [0xEC, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0,)),
+    ("USBest #1", [0x13, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00], (0,)),
+    ("Skymedi #1", [0x0D, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00], (0,)),
 ]
 
 CHIP_NAME_PATTERNS = [
     rb"(PS2251-[0-9A-Z]{2}|PS230[0-9]|PS22[23][13])",
-    rb"(AU6989[A-Z]{0,2}|AU6998[A-Z]{0,2}|AU6999|SC908[A-Z0-9]{0,3})",
+    rb"(AU[0-9]{4}[A-Z]{0,2}|SC90[0-9][A-Z]{0,2})",
     rb"(SM32[0-9A-Z]{2,6})",
-    rb"(CBM20[0-9A-Z]{2,4})",
+    rb"(CBM2[0-9A-Z]{2,4})",
     rb"(IS9[0-9A-Z]{3})",
+    rb"(UT16[0-9])",
+    rb"(SK62[0-9]{2})",
+    rb"(MAS[01][0-9]{3})",
 ]
 
 
@@ -679,10 +843,14 @@ def probe_vendor_commands(handle, nand_db, prefer_vid=None,
         order.sort(key=lambda x: 0 if x[0].startswith("SMI") else 1)
     elif prefer_vid == "058F":
         order.sort(key=lambda x: 0 if x[0].startswith("Alcor") else 1)
-    elif prefer_vid == "1E3D":
+    elif prefer_vid in ("1E3D", "1287"):
         order.sort(key=lambda x: 0 if x[0].startswith("Chipsbank") else 1)
     elif prefer_vid == "1F75":
         order.sort(key=lambda x: 0 if x[0].startswith("Innostor") else 1)
+    elif prefer_vid == "1307":
+        order.sort(key=lambda x: 0 if x[0].startswith("USBest") else 1)
+    elif prefer_vid == "0D49":
+        order.sort(key=lambda x: 0 if x[0].startswith("Skymedi") else 1)
     for name, cdb, offsets in order:
         raw = send_raw_cdb(handle, cdb, 512, timeout=timeout,
                            retries=retries, retry_delay=retry_delay)
@@ -863,7 +1031,7 @@ def query_lowlevel(drive_path, vid, nand_db, claimed_gb=None):
             raw = send_raw_cdb(handle, [0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
                                         0x01, 0x00, 0x00, 0x00], 512, timeout=10, retries=3)
             if raw:
-                m = re.search(rb"(AU6989[A-Z]{0,2}|AU6998|AU6999|SC908[A-Z0-9]{0,3})", raw)
+                m = re.search(rb"(AU[0-9]{4}[A-Z]{0,2}|SC90[0-9][A-Z]{0,2})", raw)
                 res["chip"] = m.group(1).decode("ascii") if m else f"Alcor (Rev: {p_rev})"
                 res["flash"] = decode_flash_id(raw[0:8], nand_db) or decode_flash_id(raw[0x10:0x18], nand_db)
                 res["dump"] = " ".join(f"{b:02X}" for b in raw[:64])
@@ -991,7 +1159,7 @@ class ModernChipGenius:
     def __init__(self, root):
         self.root = root
         badge = "[Администратор]" if is_admin() else "[Обычный режим]"
-        self.root.title(f"Modern ChipGenius v7.1 {badge}")
+        self.root.title(f"Modern ChipGenius v7.2 {badge}")
         self.root.geometry("980x840")
         self.db = self.load_db()
         self.devices = []
@@ -1082,6 +1250,27 @@ class ModernChipGenius:
                             added += 1
                         local[k] = v
                 report.append(f"{section}: +{added} обновлений")
+            # Flash ID и утилиты можно догружать с сервера без правки кода
+            remote_flash = remote.get("flash_ids")
+            if isinstance(remote_flash, dict):
+                added = 0
+                for k, v in remote_flash.items():
+                    if FLASH_ID_DB.get(k) != v:
+                        if k not in FLASH_ID_DB:
+                            added += 1
+                        FLASH_ID_DB[k] = v
+                if added:
+                    report.append(f"flash_ids: +{added} новых Flash ID")
+            remote_tools = remote.get("chip_tools")
+            if isinstance(remote_tools, dict):
+                added = 0
+                for k, v in remote_tools.items():
+                    if CHIP_TOOLS_DB.get(k) != v:
+                        if k not in CHIP_TOOLS_DB:
+                            added += 1
+                        CHIP_TOOLS_DB[k] = v
+                if added:
+                    report.append(f"chip_tools: +{added} новых утилит")
         except Exception:
             pass
         self.save_db(self.db, touch=True)
