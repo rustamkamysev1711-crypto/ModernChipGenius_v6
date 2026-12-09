@@ -329,7 +329,7 @@ MARKING_GUIDE = {
         "action": "Утилита — Innostor MPTool для вашей серии (903/916/917/918).",
     },
     "USBest/OTi (UT165)": {
-        "controller": "Маркировка UT161/UT165/UT166 (мелкий чип, часто под текстильной наклейкой).",
+        "controller": "Маркировка UT161/UT165/UT166 (мелкий чип, часто под наклейкой).",
         "nand": "H27U..., TH58..., K9..., MT29F...",
         "action": "Утилита — USBest UT165 MPTool / UT166 ProdTool (версия по маркировке).",
     },
@@ -353,7 +353,10 @@ MARKING_GUIDE = {
 
 # ---------- Базы контроллеров и Flash ID ----------
 
+# Вшитые данные по типовым VID:PID — как в ChipGenius: контроллер, ревизия, Flash ID.
+# Пополняется через «Запомнить устройство» и секцией chip_info в controllers.json.
 CHIP_INFO_DB = {
+    # ---- Alcor Micro ----
     "058F:1234": {
         "controller_vendor": "Alcor Micro",
         "controller_part": "SC908SN/AU6989SN [E512]",
@@ -362,10 +365,170 @@ CHIP_INFO_DB = {
         "flash_line": "8984643C - Intel PF29F32B08MCMFS - 3CE/Single Channel "
                       "[MLC-16K] -> Total Capacity = 48GB",
     },
+    "058F:6387": {
+        "controller_vendor": "Alcor Micro",
+        "controller_part": "AU6989SN / AU6998SN (сборные флешки)",
+        "fw": "Alcor",
+    },
+    "058F:6335": {
+        "controller_vendor": "Alcor Micro",
+        "controller_part": "AU6989 / AU6998 (перезаливка VID)",
+        "fw": "Alcor",
+    },
+    "058F:6362": {
+        "controller_vendor": "Alcor Micro",
+        "controller_part": "AU6989 [Boot Mode] — контроллер ждёт прошивку",
+        "fw": "Boot",
+    },
+    "058F:6391": {
+        "controller_vendor": "Alcor Micro",
+        "controller_part": "AU6999 (новая серия)",
+        "fw": "Alcor",
+    },
+    # ---- Phison ----
     "13FE:3200": {
         "controller_vendor": "Phison Electronics",
         "controller_part": "PS2231/PS2251 [PMAP]",
         "fw": "PMAP",
+    },
+    "13FE:1D00": {
+        "controller_vendor": "Phison Electronics",
+        "controller_part": "Phison [MP Mode] — контроллер в режиме прошивания",
+        "fw": "MP",
+    },
+    "13FE:3E00": {
+        "controller_vendor": "Phison Electronics",
+        "controller_part": "PS2251-61 / PS2251-67 [PMAP]",
+        "fw": "PMAP",
+    },
+    "13FE:4100": {
+        "controller_vendor": "Phison Electronics",
+        "controller_part": "PS2251-67 / PS2251-68 [PMAP]",
+        "fw": "PMAP",
+    },
+    "13FE:5200": {
+        "controller_vendor": "Phison Electronics",
+        "controller_part": "PS2251-67 / PS2251-68 / PS2251-07 [PMAP]",
+        "fw": "PMAP",
+    },
+    "13FE:5500": {
+        "controller_vendor": "Phison Electronics",
+        "controller_part": "PS2251-07 / PS2251-09 [PMAP] (USB 3.0)",
+        "fw": "PMAP",
+    },
+    "13FE:6300": {
+        "controller_vendor": "Phison Electronics",
+        "controller_part": "PS2251-17 / PS2317 [PMAP] (USB 3.2)",
+        "fw": "PMAP",
+    },
+    # ---- Silicon Motion ----
+    "090C:1000": {
+        "controller_vendor": "Silicon Motion (SMI)",
+        "controller_part": "SM3257 / SM3267 / SM3281 [SMI]",
+        "fw": "SMI",
+    },
+    "090C:3000": {
+        "controller_vendor": "Silicon Motion (SMI)",
+        "controller_part": "SM3255AA / SM3257ENLT [ISP/Boot Mode]",
+        "fw": "Boot",
+    },
+    # ---- Бренды с чужими контроллерами ----
+    "0951:1600": {
+        "controller_vendor": "Kingston (OEM)",
+        "controller_part": "Phison PS2251 (сер. DataTraveler) — точный тег см. в MPALL",
+        "fw": "PMAP",
+    },
+    "0951:1666": {
+        "controller_vendor": "Kingston (OEM)",
+        "controller_part": "Phison PS2251 (DataTraveler 3.0)",
+        "fw": "PMAP",
+    },
+    "0781:5567": {
+        "controller_vendor": "SanDisk (OEM)",
+        "controller_part": "SMI SM3257ENLT (Cruzer Blade)",
+        "fw": "SMI",
+    },
+    "0781:5581": {
+        "controller_vendor": "SanDisk (OEM)",
+        "controller_part": "Phison PS2251 (Ultra/Extreme)",
+        "fw": "PMAP",
+    },
+    "8564:1000": {
+        "controller_vendor": "Transcend (OEM)",
+        "controller_part": "Phison/SMI (JetFlash) — точный тег по вендорной команде",
+        "fw": "OEM",
+    },
+    "05DC:A800": {
+        "controller_vendor": "Lexar (OEM)",
+        "controller_part": "Phison PS2251 (чаще) — тег по MPALL",
+        "fw": "PMAP",
+    },
+    "3538:0901": {
+        "controller_vendor": "Sony (OEM)",
+        "controller_part": "Phison/SMI (MicroVault)",
+        "fw": "OEM",
+    },
+    # ---- Прочие контроллеры ----
+    "1307:1169": {
+        "controller_vendor": "USBest/OTi",
+        "controller_part": "UT165 (старые дешёвые флешки)",
+        "fw": "UT165",
+    },
+    "0D49:8211": {
+        "controller_vendor": "Skymedi",
+        "controller_part": "SK6211 / SK6281 (сборные флешки)",
+        "fw": "SKY",
+    },
+    "1E3D:2091": {
+        "controller_vendor": "Chipsbank",
+        "controller_part": "CBM2090/CBM2091",
+        "fw": "CBM",
+    },
+    "1287:0201": {
+        "controller_vendor": "Chipsbank (второй VID)",
+        "controller_part": "CBM2099/CBM2198/CBM2199",
+        "fw": "CBM",
+    },
+    "1F75:0621": {
+        "controller_vendor": "Innostor",
+        "controller_part": "IS902/IS903",
+        "fw": "IS",
+    },
+    "0DD8:0522": {
+        "controller_vendor": "Netac (OEM)",
+        "controller_part": "Netac NT / Maxio MAS0902/MAS1102",
+        "fw": "NT",
+    },
+    # ---- Бриджи (оболочки для SSD/HDD/карт) ----
+    "0BDA:9210": {
+        "controller_vendor": "Realtek",
+        "controller_part": "RTL9210 / RTL9210B (USB 3.2 to NVMe/SATA)",
+        "fw": "RTK",
+    },
+    "152D:0583": {
+        "controller_vendor": "JMicron",
+        "controller_part": "JMS583 (USB 3.1 Gen2 to NVMe)",
+        "fw": "JMS",
+    },
+    "152D:0578": {
+        "controller_vendor": "JMicron",
+        "controller_part": "JMS578 (USB 3.1 to SATA)",
+        "fw": "JMS",
+    },
+    "174C:2362": {
+        "controller_vendor": "ASMedia",
+        "controller_part": "ASM2362 (USB 3.1 Gen2 to NVMe)",
+        "fw": "ASM",
+    },
+    "174C:55AA": {
+        "controller_vendor": "ASMedia",
+        "controller_part": "ASM2351 / ASM2335 (бриджи)",
+        "fw": "ASM",
+    },
+    "2109:0711": {
+        "controller_vendor": "VIA Labs",
+        "controller_part": "VL711 / VL715 (USB-бридж)",
+        "fw": "VL",
     },
 }
 
@@ -477,8 +640,6 @@ DEFAULT_DATABASE = {
         "CA": "ESMT / GigaDevice (SPI)",
         "BF": "SST (SPI, картридеры)",
         "1F": "Atmel / Adesto (SPI, мелкая электроника)",
-        "EF": "Winbond (SPI NOR, совм. с Sanyo)",
-        "EF2": "Macronix SPI",
     },
     "firmware_links": {},
     "learned": {},
@@ -627,7 +788,7 @@ def is_admin():
 
 
 def fetch_url_text(url, timeout=15):
-    req = urllib.request.Request(url, headers={"User-Agent": "ModernChipGenius/7.2"})
+    req = urllib.request.Request(url, headers={"User-Agent": "ModernChipGenius/7.3"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.read().decode("utf-8", errors="replace")
 
@@ -714,10 +875,7 @@ def _cm_get_parent_device_id(devinst):
 
 
 def get_max_current_ma(vid, pid, did=None):
-    """Ток из дескриптора конфигурации USB (bMaxPower x 2 мА для USB 2.0, x 8 для USB 3.0+).
-
-    Работает без pyusb: находим хаб через CfgMgr32 и запрашиваем дескриптор напрямую.
-    """
+    """Ток из дескриптора конфигурации USB (bMaxPower x 2 мА для USB 2.0, x 8 для USB 3.0+)."""
     cfg = ctypes.windll.cfgmgr32
     kernel32 = ctypes.windll.kernel32
     devinst = ctypes.c_ulong(0)
@@ -726,7 +884,6 @@ def get_max_current_ma(vid, pid, did=None):
     if cfg.CM_Locate_DevNodeW(ctypes.byref(devinst), did, 0) != 0:
         return None
 
-    # Порт на родительском хабе: свойство Address, иначе — число после последнего "&" в ID
     port = _cm_get_address(devinst)
     if not port:
         m = re.search(r"&([0-9]+)$", did)
@@ -1001,7 +1158,6 @@ def query_lowlevel(drive_path, vid, nand_db, claimed_gb=None):
         }
 
         if vid in ("13FE", "0951") or "PHISON" in v_id.upper():
-            # Перебор трёх вендорных CDB Phison: прошивки PS2231 отвечают на разные субкоманды
             raw = None
             for cdb in ([0x06, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01],
                         [0x06, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02],
@@ -1159,7 +1315,7 @@ class ModernChipGenius:
     def __init__(self, root):
         self.root = root
         badge = "[Администратор]" if is_admin() else "[Обычный режим]"
-        self.root.title(f"Modern ChipGenius v7.2 {badge}")
+        self.root.title(f"Modern ChipGenius v7.3 {badge}")
         self.root.geometry("980x840")
         self.db = self.load_db()
         self.devices = []
@@ -1250,7 +1406,6 @@ class ModernChipGenius:
                             added += 1
                         local[k] = v
                 report.append(f"{section}: +{added} обновлений")
-            # Flash ID и утилиты можно догружать с сервера без правки кода
             remote_flash = remote.get("flash_ids")
             if isinstance(remote_flash, dict):
                 added = 0
