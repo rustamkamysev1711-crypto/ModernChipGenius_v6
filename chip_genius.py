@@ -169,3 +169,5 @@ def run_ps_json(ps_script):
     proc = subprocess.run(
         ["powershell", "-NoProfile", "-NonInteractive", "-Command", full_cmd],
         capture_output=True,
+
+ 
