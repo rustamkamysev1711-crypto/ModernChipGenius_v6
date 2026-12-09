@@ -88,6 +88,29 @@ VID_TOOLS_DB = {
 
 SEARCH_HINT = "Где взять: usbdev.ru (раздел «Файлы»), flashboot.ru — поиск по VID/PID или тегу контроллера"
 
+
+def recommend_mptool(vid, chip_str, pid=None):
+    """Возвращает (утилита, источник). Сначала чип, потом PID, потом VID."""
+    chip = (chip_str or "").upper()
+    if chip:
+        m = re.search(r"PS(2251-[0-9A-Z]{2}|230[0-9]|22[23][13])", chip)
+        if m:
+            full = "PS" + m.group(1)
+            if full in CHIP_TOOLS_DB:
+                return CHIP_TOOLS_DB[full], SEARCH_HINT
+        for k, v in CHIP_TOOLS_DB.items():
+            if k in chip:
+                return v, SEARCH_HINT
+    if pid:
+        rec = PID_TOOLS_DB.get(f"{vid}:{pid}")
+        if rec:
+            return rec, SEARCH_HINT
+    rec = VID_TOOLS_DB.get(vid)
+    if rec:
+        return rec, SEARCH_HINT
+    return "Утилита не определена — ищите по VID/PID", SEARCH_HINT
+
+
 # ---------- Ссылки на страницы прошивок ----------
 
 FIRMWARE_LINKS_DB = {
@@ -125,6 +148,17 @@ def get_firmware_links(family):
     return links
 
 
+# ---------- Проверка VID: семейство контроллера и признаки подделки ----------
+
+VID_FAMILIES = {
+    "13FE": "Phison", "058F": "Alcor Micro", "090C": "Silicon Motion (SMI)",
+    "1F75": "Innostor", "1E3D": "Chipsbank", "0BDA": "Realtek",
+    "152D": "JMicron", "174C": "ASMedia", "0951": "Kingston",
+    "0781": "SanDisk", "048D": "ITE",
+}
+GENERIC_STRINGS = ("GENERIC", "MASS STORAGE", "USB FLASH", "FLASH DISK", "USB DISK")
+
+
 def assess_vid(vid, pid, name, controllers_db):
     """Сверка VID:PID с таблицами. Возвращает (вердикт, семейство)."""
     fam = VID_FAMILIES.get(vid)
@@ -132,7 +166,8 @@ def assess_vid(vid, pid, name, controllers_db):
     name_up = (name or "").upper()
     generic = any(s in name_up for s in GENERIC_STRINGS)
     if fam and known_pair:
-        return f"VID {vid} относится к {fam}; пара VID:PID есть в базе USB-IDS — идентификация чистая", fam
+        return (f"VID {vid} относится к {fam}; пара VID:PID есть в базе USB-IDS — "
+                f"идентификация чистая"), fam
     if fam and not known_pair:
         verdict = (f"VID {vid} принадлежит {fam}, но пара VID:PID в базе не зарегистрирована. "
                    f"Типично для сборных флешек с перерисованным PID или фирменной прошивкой OEM.")
@@ -146,14 +181,6 @@ def assess_vid(vid, pid, name, controllers_db):
             f"У сборных китайских флешек VID нередко рисуют чужой — доверять ему нельзя, "
             f"опознавайте по маркировке чипов (кнопка «Маркировка чипов»)."), None
 
-
-VID_FAMILIES = {
-    "13FE": "Phison", "058F": "Alcor Micro", "090C": "Silicon Motion (SMI)",
-    "1F75": "Innostor", "1E3D": "Chipsbank", "0BDA": "Realtek",
-    "152D": "JMicron", "174C": "ASMedia", "0951": "Kingston",
-    "0781": "SanDisk", "048D": "ITE",
-}
-GENERIC_STRINGS = ("GENERIC", "MASS STORAGE", "USB FLASH", "FLASH DISK", "USB DISK")
 
 # ---------- Инструкция по маркировке чипов ----------
 
@@ -327,8 +354,7 @@ def decode_flash_id(fid_bytes, nand_db):
 
 
 def find_flash_in_dump(raw, nand_db):
-    """Ищет валидный Flash ID по всему дампу ответа контроллера.
-    Возвращает (flash, смещение) или (None, None)."""
+    """Ищет валидный Flash ID по всему дампу ответа контроллера."""
     if not raw:
         return None, None
     for off in range(0, min(len(raw) - 8, 256)):
@@ -393,7 +419,7 @@ def is_admin():
 
 
 def fetch_url_text(url, timeout=15):
-    req = urllib.request.Request(url, headers={"User-Agent": "ModernChipGenius/6.7"})
+    req = urllib.request.Request(url, headers={"User-Agent": "ModernChipGenius/6.8"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.read().decode("utf-8", errors="replace")
 
@@ -444,8 +470,7 @@ def send_raw_cdb(handle, cdb_bytes, transfer_len=512,
 
 
 def read_capacity(handle):
-    """SCSI READ CAPACITY (10): реальный объём от контроллера.
-    Возвращает (последний LBA, размер блока) или None."""
+    """SCSI READ CAPACITY (10): реальный объём от контроллера."""
     raw = send_raw_cdb(handle, [0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0], 8,
                        timeout=10, retries=2)
     if not raw or len(raw) < 8:
@@ -586,7 +611,7 @@ def check_real_capacity(handle, probe_pct=(10, 50, 90)):
             "claimed_gb": round(total / (1024**3), 2)}
 
 
-# ---------- Пересброс USB-порта ----------
+# ---------- Пересброс USB-порта (реанимация) ----------
 
 CR_SUCCESS = 0
 
@@ -701,7 +726,6 @@ def query_lowlevel(drive_path, vid, nand_db, claimed_gb=None):
                 res["flash"] = decode_flash_id(raw[0:8], nand_db) or decode_flash_id(raw[0x10:0x18], nand_db)
                 res["dump"] = " ".join(f"{b:02X}" for b in raw[:64])
 
-        # Пул команд, если Flash ID так и не найден
         if not res.get("flash"):
             score, chip2, flash2, raw2, src = probe_vendor_commands(handle, nand_db, vid)
             if flash2:
@@ -713,7 +737,6 @@ def query_lowlevel(drive_path, vid, nand_db, claimed_gb=None):
             if src:
                 res["probe"] = f"ответ получен на команду «{src}» (score {score})"
 
-        # Реальный объём от контроллера (READ CAPACITY) — независимая проверка
         rc = read_capacity(handle)
         if rc:
             last_lba, block_size = rc
@@ -732,6 +755,8 @@ def query_lowlevel(drive_path, vid, nand_db, claimed_gb=None):
     finally:
         ctypes.windll.kernel32.CloseHandle(handle)
 
+
+# ---------- Парсеры ----------
 
 def parse_usb_ids(text):
     vendors = {}
@@ -824,7 +849,7 @@ class ModernChipGenius:
     def __init__(self, root):
         self.root = root
         badge = "[Администратор]" if is_admin() else "[Обычный режим]"
-        self.root.title(f"Modern ChipGenius v6.7 {badge}")
+        self.root.title(f"Modern ChipGenius v6.8 {badge}")
         self.root.geometry("980x840")
         self.db = self.load_db()
         self.devices = []
@@ -1056,7 +1081,6 @@ class ModernChipGenius:
         _verdict, fam = assess_vid(dev["vid"], dev["pid"], dev["name"],
                                    self.db.get("controllers", {}))
         links = get_firmware_links(fam)
-        # Ссылки из удалённой базы имеют приоритет
         remote_links = self.db.get("firmware_links", {})
         if fam and fam in remote_links:
             val = remote_links[fam]
@@ -1364,7 +1388,7 @@ class ModernChipGenius:
                   f"Рекомендуемая утилита: {d['tool']}",
                   f"Где скачать          : {d.get('tool_src', SEARCH_HINT)}",
                   f"Ссылки на прошивки   : {links_str}",
-                  f"                     (кнопка «Открыть прошивку» запустит браузер)",
+                  "                     (кнопка «Открыть прошивку» запустит браузер)",
                   "=" * 76, ""]
         return "\n".join(lines)
 
