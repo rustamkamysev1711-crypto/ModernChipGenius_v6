@@ -231,7 +231,10 @@ CHIP_INFO_DB = {
     "058F:1234": {
         "controller_vendor": "Alcor Micro",
         "controller_part": "SC908SN/AU6989SN [E512]",
-        "fw": "9275",
+        "fw": "FF00",
+        "flash_id": "8984643C",
+        "flash_line": "8984643C - Intel PF29F32B08MCMFS - 3CE/Single Channel "
+                      "[MLC-16K] -> Total Capacity = 48GB",
     },
     "13FE:3200": {
         "controller_vendor": "Phison Electronics",
@@ -427,7 +430,7 @@ def get_max_current_ma(vid, pid):
 
 # ---------- Низкоуровневый доступ ----------
 
-RAW_PATH_PREFIX = "\\" + "\\" + "." + "\\"
+RAW_PATH_PREFIX = "\\\\.\\"
 
 GENERIC_READ = 0x80000000
 GENERIC_WRITE = 0x40000000
@@ -1390,6 +1393,8 @@ class ModernChipGenius:
                         flash_line = flash["fl_line"]
         if not flash_line and ll.get("flash") and ll["flash"].get("fl_line"):
             flash_line = ll["flash"]["fl_line"]
+        if not flash_line and chip_info.get("flash_line"):
+            flash_line = chip_info["flash_line"]
 
         _v, fam = assess_vid(d["vid"], d["pid"], d["name"], self.db.get("controllers", {}))
         links = get_firmware_links(fam)
@@ -1438,6 +1443,8 @@ class ModernChipGenius:
         if flash_line:
             lines.append(f"Flash ID code      : {flash_line}")
             fid_key_for_extra = (learned.get("flash_id") or "")[:8]
+            if not fid_key_for_extra and chip_info.get("flash_id"):
+                fid_key_for_extra = chip_info["flash_id"][:8]
             if not fid_key_for_extra and ll.get("flash"):
                 fid_key_for_extra = (ll["flash"]["fl_line"].split(" ")[0])[:8]
             for blk in flash_extra_blocks(fid_key_for_extra):
