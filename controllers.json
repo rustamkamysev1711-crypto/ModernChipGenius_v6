@@ -1,0 +1,34 @@
+{
+    "controllers": {
+        "13FE:3200": "Phison PS2231 / PS2251 (старая серия, USB 2.0)",
+        "13FE:6300": "Phison PS2251-17 / PS2317 (USB 3.2)",
+        "0951:1666": "Kingston DataTraveler 3.0 (часто Phison PS2251)"
+    },
+    "nand_vendors": {
+        "98": "Kioxia (Toshiba)",
+        "AD": "SK Hynix",
+        "EC": "Samsung",
+        "45": "SanDisk / Western Digital",
+        "2C": "Micron Technology",
+        "89": "Intel",
+        "C2": "Macronix",
+        "01": "AMD / Spansion",
+        "EF": "Sanyo",
+        "92": "Fujitsu",
+        "04": "Fujitsu",
+        "86": "ST Microelectronics",
+        "07": "Renesas (Hitachi)",
+        "20": "ST Microelectronics (нов. прошивки)",
+        "9B": "YMTC (Yangtze Memory)",
+        "57": "XMC (Wuhan Xinxin)",
+        "E5": "GigaDevice",
+        "A1": "Nanya Technology",
+        "B3": "Doosan / Winbond (совм.)",
+        "F0": "Winbond",
+        "CE": "Fusion Specialties",
+        "EA": "Elite Semiconductor (ESMT)",
+        "3D": "Nexcom / OEM-перепрошивки",
+        "19": "Spectek (дочерн. Micron)"
+    },
+    "mp_tools": {}
+}
