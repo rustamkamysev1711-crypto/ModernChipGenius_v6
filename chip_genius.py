@@ -53,6 +53,8 @@ CHIP_TOOLS_DB = {
     "PS2251-13": "Phison MPALL v5.03.0A",
     "PS2251-17": "Phison ST-Tool v3.80+ (серия PS2317, USB 3.2)",
     "PS2251-33": "Phison MPALL v3.72.0B",
+    "PS2251-37": "Phison MPALL (Rel)-9000-3.20.0B — сначала Update, затем Start; "
+                 "при ошибке проверьте Flash ID в Setting",
     "PS2251-61": "Phison MPALL v3.72.0B",
     "PS2251-67": "Phison MPALL v3.63.0C / UPtool v2.070",
     "PS2251-68": "Phison MPALL v3.72.0B / UPtool v2.092",
@@ -457,6 +459,17 @@ CHIP_INFO_DB = {
         "controller_vendor": "FirstChip / Yisheng",
         "controller_part": "FC1178/FC1179 (U3-серия) — тег чипа памяти см. в U3 MpTool",
         "fw": "FC",
+        "flash_id": "AD5E2822",
+        "flash_line": "AD5E2822 - XMC (YMTC) H25QFT8A1A - CE-1/Single Channel "
+                      "[2W, 1.8V] -> Total Capacity = 64GB",
+    },
+    # ---- Сбой дескриптора (Boot-режим) ----
+    "0000:0002": {
+        "controller_vendor": "(сбой дескриптора)",
+        "controller_part": "Контроллер в аварийном/Boot-режиме — VID:PID не читаются. "
+                           "Запустите родную MP-утилиту (она видит контроллер напрямую) "
+                           "или проверьте маркировку чипов",
+        "fw": "Boot",
     },
     # ---- Бренды с чужими контроллерами ----
     "0951:1600": {
@@ -588,6 +601,13 @@ FLASH_ID_DB = {
             ("[1CE]H25QFT8A1A", "x 1 pcs/Channel x 1 Channel (FC3379[2])"),
         ],
     },
+    "D7943E84": {
+        "maker": "Intel",
+        "part": "",
+        "cell": "MLC",
+        "layout": "Single Channel, die 4096 Мбит (виден в MPALL как D7 94 3E 84)",
+        "capacity": "по сборке (несколько кристаллов)",
+    },
 }
 
 DEFAULT_DATABASE = {
@@ -635,6 +655,7 @@ DEFAULT_DATABASE = {
         "058F:6391": "Alcor AU6999",
         "058F:1234": "Alcor SC908SN / AU6989SN (Generic USB Flash Disk, сборные флешки)",
         "346D:5678": "FirstChip FC1178/FC1179 и YS-серия (VendorC ProductCode, сборные флешки)",
+        "0000:0002": "Сбой запроса дескриптора: прошивка слетела, контроллер в Boot-режиме",
         "1307:1169": "USBest UT165 (старые дешёвые флешки)",
         "0D49:8211": "Skymedi SK6211 / SK6281 (сборные флешки)",
         "0781:5567": "SanDisk Cruzer Blade (SMI SM3257ENLT)",
@@ -810,6 +831,7 @@ INVALID_HANDLE_VALUE = -1
 FILE_BEGIN = 0
 IOCTL_SCSI_PASS_THROUGH_DIRECT = 0x4D014
 SCSI_IOCTL_DATA_IN = 1
+SCSI_IOCTL_DATA_OUT = 0
 IOCTL_DISK_GET_LENGTH_INFO = 0x0007405C
 
 # Declared Power через SetupAPI: без pyusb и libusb
@@ -859,7 +881,7 @@ def is_admin():
 
 
 def fetch_url_text(url, timeout=15):
-    req = urllib.request.Request(url, headers={"User-Agent": "ModernChipGenius/7.5"})
+    req = urllib.request.Request(url, headers={"User-Agent": "ModernChipGenius/7.6"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.read().decode("utf-8", errors="replace")
 
@@ -877,16 +899,20 @@ def open_device(drive_path):
 
 
 def send_raw_cdb(handle, cdb_bytes, transfer_len=512,
-                 timeout=10, retries=2, retry_delay=0.3):
-    """SCSI passthrough с повторами: заторможенные контроллеры отвечают не с первой команды."""
+                 timeout=10, retries=2, retry_delay=0.3, data_out=None):
+    """SCSI passthrough с повторами. data_out — байты для записи (направление OUT)."""
     kernel32 = ctypes.windll.kernel32
     for attempt in range(max(1, retries)):
-        data_buffer = ctypes.create_string_buffer(transfer_len)
+        if data_out is not None:
+            data_buffer = ctypes.create_string_buffer(bytes(data_out), len(data_out))
+            transfer_len = len(data_out)
+        else:
+            data_buffer = ctypes.create_string_buffer(transfer_len)
         sptwb = SCSI_PASS_THROUGH_DIRECT_WITH_BUFFER()
         sptwb.spt.Length = ctypes.sizeof(SCSI_PASS_THROUGH_DIRECT)
         sptwb.spt.CdbLength = len(cdb_bytes)
         sptwb.spt.SenseInfoLength = 32
-        sptwb.spt.DataIn = SCSI_IOCTL_DATA_IN
+        sptwb.spt.DataIn = SCSI_IOCTL_DATA_OUT if data_out is not None else SCSI_IOCTL_DATA_IN
         sptwb.spt.DataTransferLength = transfer_len
         sptwb.spt.TimeOutValue = timeout
         sptwb.spt.DataBuffer = ctypes.addressof(data_buffer)
@@ -901,6 +927,8 @@ def send_raw_cdb(handle, cdb_bytes, transfer_len=512,
             ctypes.byref(bytes_returned), None,
         )
         if status and sptwb.spt.ScsiStatus == 0:
+            if data_out is not None:
+                return True
             raw = data_buffer.raw
             if any(b != 0x00 for b in raw) or any(b != 0xFF for b in raw):
                 return raw
@@ -1160,6 +1188,86 @@ def check_real_capacity(handle, probe_pct=(10, 50, 90)):
             "claimed_gb": round(total / (1024**3), 2)}
 
 
+# ---------- Низкоуровневое форматирование ----------
+
+WRITE_CHUNK_BLOCKS = 2048  # 1 МБ за одну команду WRITE(10)
+
+
+def lowlevel_format(drive_path, log_cb):
+    """FORMAT UNIT + полная запись нулей через SCSI WRITE(10).
+
+    Реальное MP-форматирование NAND делает только родная утилита (MPALL,
+    U3 MpTool, AlcorMP). Эта процедура: сбрасывает разметку разделов,
+    вычищает фантомные таблицы и подготавливает накопитель к MP-утилите.
+    Все данные будут уничтожены безвозвратно.
+    """
+    steps = []
+    if not is_admin():
+        return [("Права", "нужен Администратор — процедура прервана")]
+    handle, err = open_device(drive_path)
+    if handle is None:
+        return [("Открытие диска", f"нет доступа (Код {err})")]
+    try:
+        rc = read_capacity(handle)
+        if not rc:
+            return [("READ CAPACITY", "контроллер не ответил — форматировать нечем")]
+        last_lba, block_size = rc
+        total_blocks = last_lba + 1
+        total_gb = total_blocks * block_size / (1024**3)
+        steps.append(("Объём", f"{total_gb:.2f} GB, {total_blocks} блоков по {block_size} байт"))
+        log_cb(f"Формат: объём {total_gb:.2f} GB ({total_blocks} блоков)")
+
+        log_cb("Формат: команда FORMAT UNIT...")
+        fraw = send_raw_cdb(handle, [0x04, 0x00, 0, 0, 0, 0, 0, 0, 0, 0],
+                            transfer_len=0, timeout=60, retries=1)
+        if fraw:
+            steps.append(("FORMAT UNIT", "принят контроллером"))
+            log_cb("  → FORMAT UNIT принят")
+        else:
+            steps.append(("FORMAT UNIT", "контроллер отклонил команду (не критично — продолжаем обнуление)"))
+            log_cb("  → FORMAT UNIT отклонён; продолжаем обнулением")
+
+        zero_chunk = b"\x00" * (WRITE_CHUNK_BLOCKS * block_size)
+        total_chunks = (total_blocks + WRITE_CHUNK_BLOCKS - 1) // WRITE_CHUNK_BLOCKS
+        done = 0
+        errors = 0
+        next_report = 0.0
+        log_cb("Формат: запись нулей по всему объёму (данные уничтожаются)...")
+        for chunk_idx in range(total_chunks):
+            lba = chunk_idx * WRITE_CHUNK_BLOCKS
+            blocks = min(WRITE_CHUNK_BLOCKS, total_blocks - lba)
+            if blocks * block_size == len(zero_chunk):
+                payload = zero_chunk
+            else:
+                payload = b"\x00" * (blocks * block_size)
+            cdb = [0x2A, 0x00,
+                   (lba >> 24) & 0xFF, (lba >> 16) & 0xFF,
+                   (lba >> 8) & 0xFF, lba & 0xFF,
+                   0x00,
+                   (blocks >> 8) & 0xFF, blocks & 0xFF,
+                   0x00]
+            ok = send_raw_cdb(handle, cdb, timeout=30, retries=2, data_out=payload)
+            if not ok:
+                errors += 1
+                if errors <= 5:
+                    log_cb(f"  → ошибка записи на LBA {lba} (сектор-плохиш или защита)")
+            done += 1
+            progress = done / total_chunks
+            if progress >= next_report:
+                log_cb(f"  → записано {progress * 100:.0f}% объёма")
+                next_report += 0.05
+        if errors == 0:
+            steps.append(("Запись нулей", f"{total_chunks} чанков записано без ошибок"))
+        elif errors < total_chunks:
+            steps.append(("Запись нулей", f"{errors} из {total_chunks} чанков не записались — часть объёма не пишется"))
+        else:
+            steps.append(("Запись нулей", "все записи отклонены — контроллер не принимает WRITE"))
+        log_cb(f"Формат: готово. Ошибок записи: {errors}/{total_chunks}")
+        return steps
+    finally:
+        ctypes.windll.kernel32.CloseHandle(handle)
+
+
 # ---------- Пересброс USB-порта (реанимация) ----------
 
 CR_SUCCESS = 0
@@ -1413,7 +1521,7 @@ class ModernChipGenius:
     def __init__(self, root):
         self.root = root
         badge = "[Администратор]" if is_admin() else "[Обычный режим]"
-        self.root.title(f"Modern ChipGenius v7.5 {badge}")
+        self.root.title(f"Modern ChipGenius v7.6 {badge}")
         self.root.geometry("980x840")
         self.db = self.load_db()
         self.devices = []
@@ -1736,6 +1844,57 @@ class ModernChipGenius:
 
         threading.Thread(target=work, daemon=True).start()
 
+    # ---------- Низкоуровневое форматирование ----------
+
+    def ll_format_device(self):
+        sel = self.tree.selection()
+        if not sel:
+            messagebox.showinfo("Нет выбора", "Сначала выберите устройство в списке.")
+            return
+        try:
+            dev = self.devices[int(sel[0])]
+        except (ValueError, IndexError):
+            return
+        disk = dev.get("disk")
+        if not disk:
+            messagebox.showwarning("Нет диска",
+                                   "Устройство не привязано к диску — форматировать нечего.")
+            return
+        if not is_admin():
+            messagebox.showwarning("Нужен Администратор",
+                                   "Низкоуровневый формат требует прав Администратора.")
+            return
+        if not messagebox.askyesno(
+                "Низкоуровневое форматирование",
+                f"Диск: {disk['model']} ({disk['gb']} GB)\n\n"
+                "Все данные будут УНИЧТОЖЕНЫ БЕЗВОЗВРАТНО.\n\n"
+                "Процедура: FORMAT UNIT + запись нулей по всему объёму.\n"
+                "Это чинит фантомные разделы и подготавливает накопитель\n"
+                "к родной MP-утилите (MPALL, U3 MpTool, AlcorMP).\n\n"
+                "Продолжить?"):
+            return
+        second = messagebox.askyesno(
+            "Подтверждение ещё раз",
+            "Последняя проверка: уничтожить ВСЕ данные на диске?")
+        if not second:
+            return
+
+        def log(msg):
+            self.root.after(0, lambda: self.journal_write(msg))
+
+        def work():
+            steps = lowlevel_format(disk["id"], log)
+            if dev.get("ll") is None:
+                dev["ll"] = {}
+            dev["ll"]["ll_format"] = steps
+
+            def done():
+                self.journal_write("Низкоуровневый формат завершён — отчёт обновлён.")
+                self.on_select()
+            self.root.after(0, done)
+
+        threading.Thread(target=work, daemon=True).start()
+
     # ---------- Интерфейс ----------
 
     def build_ui(self):
@@ -1747,6 +1906,7 @@ class ModernChipGenius:
         ttk.Button(top, text="Запомнить устройство", command=self.learn_device).pack(side=tk.LEFT, padx=3)
         ttk.Button(top, text="Маркировка чипов", command=self.show_marking_guide).pack(side=tk.LEFT, padx=3)
         ttk.Button(top, text="Реанимация", command=self.rescue_device).pack(side=tk.LEFT, padx=3)
+        ttk.Button(top, text="Низкоуровн. формат", command=self.ll_format_device).pack(side=tk.LEFT, padx=3)
         ttk.Button(top, text="Открыть прошивку", command=self.open_firmware).pack(side=tk.LEFT, padx=3)
         self.btn_upd = ttk.Button(top, text="Обновить базу", command=lambda: self.update_db_online(silent=False))
         self.btn_upd.pack(side=tk.RIGHT)
@@ -1985,6 +2145,13 @@ class ModernChipGenius:
             lines.append(f"Вендорная команда  : {ll['probe']}")
         if ll.get("dump"):
             lines.append(f"Dump (64 байта)    : {ll['dump']}")
+
+        llfmt = ll.get("ll_format") if isinstance(ll, dict) else None
+        if llfmt:
+            lines.append("-" * 76)
+            lines.append("НИЗКОУРОВНЕВЫЙ ФОРМАТ:")
+            for name, res in llfmt:
+                lines.append(f"  {name:<22}: {res}")
 
         rescue = ll.get("rescue") if isinstance(ll, dict) else None
         if rescue:
