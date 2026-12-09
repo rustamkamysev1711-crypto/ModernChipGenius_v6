@@ -779,6 +779,7 @@ def detect_family_by_inquiry(inq):
 
 RAW_PATH_PREFIX = "\\\\.\\"
 
+
 GENERIC_READ = 0x80000000
 GENERIC_WRITE = 0x40000000
 FILE_SHARE_READ = 0x00000001
@@ -838,7 +839,7 @@ def is_admin():
 
 
 def fetch_url_text(url, timeout=15):
-    req = urllib.request.Request(url, headers={"User-Agent": "ModernChipGenius/8.3"})
+    req = urllib.request.Request(url, headers={"User-Agent": "ModernChipGenius/8.4"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.read().decode("utf-8", errors="replace")
 
@@ -1362,6 +1363,42 @@ def benchmark_read(handle, block_size=512, blocks=16384):
     return tuple(results)
 
 
+# ---------- Замер скорости записи ----------
+
+def _raw_write(handle, offset, payload):
+    kernel32 = ctypes.windll.kernel32
+    high = wintypes.LONG(offset >> 32)
+    kernel32.SetFilePointer(handle, wintypes.DWORD(offset & 0xFFFFFFFF),
+                            ctypes.byref(high), FILE_BEGIN)
+    written = wintypes.DWORD(0)
+    ok = kernel32.WriteFile(handle, payload, len(payload),
+                            ctypes.byref(written), None)
+    return bool(ok) and written.value == len(payload)
+
+
+def benchmark_write(handle, block_size=1024 * 1024, blocks=64):
+    """Замер скорости записи: 64 МБ нулей в начале и в середине диска.
+    ДАННЫЕ НА ЭТИХ УЧАСТКАХ ПЕРЕЗАПИСЫВАЮТСЯ — вызывать только с подтверждением."""
+    total = get_disk_size(handle)
+    if not total:
+        return None
+    results = []
+    payload = b"\x00" * block_size
+    for offset in (0, total // 2):
+        t0 = time.perf_counter()
+        ok_count = 0
+        for i in range(blocks):
+            if not _raw_write(handle, offset + i * block_size, payload):
+                break
+            ok_count += 1
+        dt = time.perf_counter() - t0
+        if dt > 0 and ok_count:
+            results.append(round(ok_count * block_size / (1024 * 1024) / dt, 2))
+        else:
+            results.append(None)
+    return tuple(results)
+
+
 # ---------- Низкоуровневое форматирование ----------
 
 WRITE_CHUNK_BLOCKS = 2048
@@ -1719,7 +1756,7 @@ class ModernChipGenius:
     def __init__(self, root):
         self.root = root
         badge = "[Администратор]" if is_admin() else "[Обычный режим]"
-        self.root.title(f"Modern ChipGenius v8.3 {badge}")
+        self.root.title(f"Modern ChipGenius v8.4 {badge}")
         self.root.geometry("1200x900")
         self.root.minsize(1000, 700)
         self.db = self.load_db()
@@ -2006,6 +2043,7 @@ class ModernChipGenius:
     # ---------- История устройства (по серийнику) ----------
 
     def save_snapshot(self, dev, source="авто"):
+        """Сохраняет снимок состояния флешки в историю по серийному номеру."""
         serial = dev.get("serial", "")
         if not serial or serial in ("Нет", "Системный ID", ""):
             return
@@ -2117,6 +2155,72 @@ class ModernChipGenius:
                 self.reset_progress()
                 self.on_select()
             self.root.after(0, done)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    # ---------- Тест скорости записи ----------
+
+    def write_test_device(self):
+        sel = self.tree.selection()
+        if not sel:
+            messagebox.showinfo("Нет выбора", "Сначала выберите устройство в списке.")
+            return
+        try:
+            dev = self.devices[int(sel[0])]
+        except (ValueError, IndexError):
+            return
+        disk = dev.get("disk")
+        if not disk:
+            messagebox.showwarning("Нет диска", "Устройство не привязано к диску — тестировать нечего.")
+            return
+        if not is_admin():
+            messagebox.showwarning("Нужен Администратор",
+                                   "Тест записи требует прав Администратора.")
+            return
+        if not messagebox.askyesno(
+                "Тест скорости записи",
+                f"Диск: {disk['model']} ({disk['gb']} GB)\n\n"
+                "ВНИМАНИЕ: тест ПЕРЕЗАПИСЫВАЕТ 128 МБ нулями\n"
+                "(64 МБ в начале и 64 МБ в середине диска).\n"
+                "Файлы в этих местах будут уничтожены.\n\n"
+                "Покажет реальную скорость записи — главный признак фейка\n"
+                "(фейки пишут 0.00 или умирают на первых мегабайтах).\n\n"
+                "Запустить?"):
+            return
+        self.cancel_event.clear()
+        self.reset_progress()
+
+        def log(msg):
+            self.root.after(0, lambda: self.journal_write(msg))
+
+        def work():
+            handle, err = open_device(disk["id"])
+            if handle is None:
+                log(f"Тест записи: нет доступа (Код {err})")
+                self.root.after(0, self.reset_progress)
+                return
+            try:
+                log("Тест записи: запись 64 МБ в начало и середину...")
+                r = benchmark_write(handle)
+            finally:
+                ctypes.windll.kernel32.CloseHandle(handle)
+            if r:
+                w1, w2 = r
+                if dev.get("ll") is None:
+                    dev["ll"] = {}
+                dev["ll"]["write_speed"] = (
+                    f"запись: {w1} МБ/с (начало) / {w2} МБ/с (середина)"
+                    if w1 and w2 else "запись не идёт — контроллер отклонил WRITE")
+                self.save_snapshot(dev, "тест записи")
+
+                def done():
+                    self.journal_write(f"Тест записи: {dev['ll']['write_speed']}")
+                    self.reset_progress()
+                    self.on_select()
+                self.root.after(0, done)
+            else:
+                self.root.after(0, lambda: (self.journal_write("Тест записи: размер не определён"),
+                                            self.reset_progress()))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -2421,6 +2525,7 @@ class ModernChipGenius:
                 ("Копировать отчёт", self.copy_text),
                 ("Сохранить JSON", self.save_json),
                 ("Тест поверхности", self.surface_test_device),
+                ("Тест записи", self.write_test_device),
                 ("Реанимация", self.rescue_device),
                 ("Низкоуровн. формат", self.ll_format_device),
                 ("Стоп", self.stop_all)):
@@ -2433,382 +2538,4 @@ class ModernChipGenius:
                 ("История устройства", self.show_history),
                 ("Маркировка чипов", self.show_marking_guide),
                 ("Захват команд", self.capture_commands),
-                ("Открыть прошивку", self.open_firmware)):
-            ttk.Button(btns2, text=text, style="Tool.TButton", command=cmd).pack(side=tk.LEFT, padx=3)
-        self.btn_upd = ttk.Button(btns2, text="Обновить базу", style="Tool.TButton",
-                                  command=lambda: self.update_db_online(silent=False))
-        self.btn_upd.pack(side=tk.LEFT, padx=3)
-
-        pframe = ttk.Frame(self.root, padding=(10, 2))
-        pframe.pack(fill=tk.X)
-        self.progress_lbl = ttk.Label(pframe, text="", width=42, anchor="e")
-        self.progress_lbl.pack(side=tk.RIGHT, padx=5)
-        self.progress = ttk.Progressbar(pframe, orient="horizontal", mode="determinate")
-        self.progress.pack(side=tk.LEFT, fill=tk.X, expand=True)
-
-        lbl_w = ttk.Label(self.root, text="Журнал наблюдателя USB (подключения/отвалы, прогресс операций):",
-                          padding=(10, 4, 0, 0))
-        lbl_w.pack(fill=tk.X)
-        self.journal = scrolledtext.ScrolledText(self.root, height=6, font=("Consolas", 9),
-                                                 bg="#f5f5f5", relief="groove")
-        self.journal.pack(fill=tk.X, padx=10, pady=(0, 4))
-
-        pw = ttk.Panedwindow(self.root, orient=tk.VERTICAL)
-        pw.pack(fill=tk.BOTH, expand=True, padx=10, pady=(0, 2))
-
-        cols = ("name", "vid", "pid", "chip", "family", "drive", "serial")
-        self.tree = ttk.Treeview(pw, columns=cols, show="headings", height=7)
-        self.tree.heading("name", text="Устройство")
-        self.tree.heading("vid", text="VID")
-        self.tree.heading("pid", text="PID")
-        self.tree.heading("chip", text="Контроллер")
-        self.tree.heading("family", text="Семья")
-        self.tree.heading("drive", text="Диск")
-        self.tree.heading("serial", text="Серийный номер")
-        self.tree.column("name", width=260, anchor="w", stretch=True)
-        self.tree.column("vid", width=60, anchor=tk.CENTER)
-        self.tree.column("pid", width=60, anchor=tk.CENTER)
-        self.tree.column("chip", width=240, anchor="w", stretch=True)
-        self.tree.column("family", width=150, anchor="w")
-        self.tree.column("drive", width=170, anchor="w", stretch=True)
-        self.tree.column("serial", width=170, anchor="w", stretch=True)
-        self.tree.pack(fill=tk.BOTH, expand=True)
-        self.tree.bind("<<TreeviewSelect>>", self.on_select)
-        self.tree.tag_configure("boot", background="#ffe0e0")
-        self.tree.tag_configure("ok", background="")
-
-        self.txt = scrolledtext.ScrolledText(pw, font=("Consolas", 10),
-                                             bg="#1e1e1e", fg="#d4d4d4",
-                                             insertbackground="#d4d4d4")
-        self.txt.pack(fill=tk.BOTH, expand=True)
-
-        self.statusbar = ttk.Label(self.root, text="Готово", style="Status.TLabel",
-                                   relief="sunken", anchor="w")
-        self.statusbar.pack(fill=tk.X, side=tk.BOTTOM)
-        self.refresh_db_status()
-
-    def set_statusbar(self, text):
-        try:
-            self.statusbar.config(text=text)
-        except Exception:
-            pass
-
-    # ---------- Сканирование (трёхэтапная привязка диска) ----------
-
-    def scan(self):
-        if self.scanning:
-            return
-        self.scanning = True
-        self.set_statusbar("Сканирование...")
-        try:
-            for item in self.tree.get_children():
-                self.tree.delete(item)
-            self.devices.clear()
-            self.txt.delete(1.0, tk.END)
-            c = wmi.WMI()
-            usb_list = c.Win32_PnPEntity(PNPClass="USB")
-            disk_list = c.Win32_DiskDrive(InterfaceType="USB")
-            disks = []
-            for d in disk_list:
-                dev_id = d.DeviceID or ""
-                if dev_id and not dev_id.startswith(RAW_PATH_PREFIX):
-                    dev_id = RAW_PATH_PREFIX + dev_id
-                disks.append({
-                    "used": False,
-                    "pnp": (d.PNPDeviceID or "").upper(),
-                    "id": dev_id,
-                    "model": d.Model or "USB Disk",
-                    "gb": round(int(d.Size) / (1024**3), 2) if d.Size else 0.0,
-                    "parts": d.Partitions or 0,
-                    "fw": d.FirmwareRevision or "N/A",
-                })
-            v_db = self.db.get("vendors", {})
-            c_db = self.db.get("controllers", {})
-            n_db = self.db.get("nand_vendors", {})
-            learned = self.db.get("learned", {})
-            chip_info = dict(CHIP_INFO_DB)
-            chip_info.update(self.db.get("chip_info", {}))
-            for dev in usb_list:
-                did = dev.DeviceID or ""
-                mv = re.search(r"VID_([0-9A-Fa-f]{4})", did)
-                mp = re.search(r"PID_([0-9A-Fa-f]{4})", did)
-                if not mv or not mp:
-                    continue
-                vid = mv.group(1).upper()
-                pid = mp.group(1).upper()
-                parts = did.split("\\")
-                serial = parts[-1] if len(parts) > 2 else "Нет"
-                clean_ser = serial.split("&")[0].upper() if "&" not in serial else ""
-                if "&" in serial:
-                    serial = "Системный ID"
-                linked = None
-                is_stor = ("ЗАПОМИНАЮЩЕЕ" in (dev.Name or "").upper()
-                           or "MASS STORAGE" in (dev.Name or "").upper()
-                           or "USBSTOR" in (dev.Service or "").upper())
-                if len(clean_ser) >= 4:
-                    for d in disks:
-                        if not d["used"] and clean_ser in d["pnp"]:
-                            linked = d
-                            d["used"] = True
-                            break
-                if not linked and is_stor:
-                    for d in disks:
-                        if not d["used"]:
-                            linked = d
-                            d["used"] = True
-                            break
-                if not linked and is_stor:
-                    name_up = (dev.Name or "").upper()
-                    brand_words = ("SANDISK", "KINGSTON", "TRANSCEND", "LEXAR",
-                                   "ADATA", "TOSHIBA", "GOODRAM", "PATRIOT",
-                                   "NETAC", "SONY", "CORSAIR", "SILICON POWER",
-                                   "PNY", "VERBATIM", "APACER", "QUMO", "SAMSUNG")
-                    if any(bw in name_up for bw in brand_words):
-                        for d in disks:
-                            if not d["used"]:
-                                linked = d
-                                d["used"] = True
-                                break
-                ll = None
-                if linked:
-                    try:
-                        ll = query_lowlevel(linked["id"], vid, n_db,
-                                            claimed_gb=linked["gb"])
-                    except Exception as le:
-                        ll = {"error": f"низкоуровневый опрос не прошёл: {le}"}
-                hint = c_db.get(f"{vid}:{pid}", "Не найдено в базе")
-                final_chip = f"{ll['chip']} ({hint})" if (ll and ll.get("chip")) else hint
-                tool, tool_src = recommend_mptool(vid, final_chip, pid)
-                vid_verdict, _fam = assess_vid(vid, pid, dev.Name, c_db)
-                item_data = {
-                    "name": dev.Name or "USB Device",
-                    "vid": vid,
-                    "pid": pid,
-                    "vendor": v_db.get(vid, dev.Manufacturer or "Неизвестно"),
-                    "serial": serial,
-                    "chip": final_chip,
-                    "tool": tool,
-                    "tool_src": tool_src,
-                    "did": did,
-                    "disk": linked,
-                    "ll": ll,
-                    "learned": (learned.get(serial) if serial not in ("Нет", "Системный ID", "")
-                                else None) or learned.get(f"{vid}:{pid}"),
-                    "chip_info": chip_info.get(f"{vid}:{pid}"),
-                    "vid_verdict": vid_verdict,
-                    "family": _fam,
-                    "usb_info": get_usb_info(vid, pid, did),
-                }
-                self.devices.append(item_data)
-                tags = ("boot",) if vid in ("0000", "FFFF") else ("ok",)
-                self.tree.insert("", tk.END, iid=str(len(self.devices) - 1), tags=tags, values=(
-                    item_data["name"], vid, pid,
-                    final_chip if final_chip != "Не найдено в базе" else "—",
-                    _fam or "—",
-                    linked["model"] if linked else "—",
-                    serial,
-                ))
-            self.set_statusbar(f"Готово. Устройств: {len(self.devices)}, "
-                               f"флеш-дисков: {len(disks)}, {time.strftime('%H:%M:%S')}")
-        except Exception as e:
-            self.journal_write(f"Ошибка сканирования: {e}")
-            self.set_statusbar(f"Ошибка сканирования: {e}")
-        finally:
-            self.scanning = False
-
-    # ---------- Отчёт ----------
-
-    def format_report(self, d):
-        disk = d.get("disk")
-        ll = d.get("ll") or {}
-        learned = d.get("learned") or {}
-        chip_info = d.get("chip_info") or {}
-
-        ctrl_vendor = learned.get("controller_vendor") or chip_info.get("controller_vendor")
-        ctrl_part = learned.get("controller_part") or chip_info.get("controller_part")
-        ctrl_fw = learned.get("fw") or chip_info.get("fw") or ll.get("fw")
-
-        flash_line = learned.get("flash_line")
-        if not flash_line:
-            fid_manual = learned.get("flash_id")
-            if fid_manual and re.fullmatch(r"[0-9A-F?]{6,12}", fid_manual):
-                try:
-                    fb = bytes.fromhex(fid_manual.replace("?", "0")[:12])
-                except ValueError:
-                    fb = None
-                if fb:
-                    flash = decode_flash_id(fb, self.db.get("nand_vendors", {}))
-                    if flash and flash.get("fl_line"):
-                        flash_line = flash["fl_line"]
-        if not flash_line and ll.get("flash") and ll["flash"].get("fl_line"):
-            flash_line = ll["flash"]["fl_line"]
-        if not flash_line and chip_info.get("flash_line"):
-            flash_line = chip_info["flash_line"]
-
-        _v, fam = assess_vid(d["vid"], d["pid"], d["name"], self.db.get("controllers", {}))
-        links = get_firmware_links(fam)
-        remote_links = self.db.get("firmware_links", {})
-        if fam and fam in remote_links:
-            val = remote_links[fam]
-            if isinstance(val, str):
-                links = [("Из базы репозитория", val)] + links
-        links_str = "; ".join(f"{n}: {u}" for n, u in links)
-
-        lines = ["=" * 76,
-                 f"Description        : {d['name']} ({(disk or {}).get('model', 'USB Flash Disk')})",
-                 "Device Type        : Mass Storage Device",
-                 f"ID устройства      : {d['did']}",
-                 f"Производитель USB  : {d['vendor']}",
-                 f"USB Device ID      : VID = {d['vid']} PID = {d['pid']}",
-                 f"Серийный номер     : {d['serial']}",
-                 f"Семья контроллера  : {fam or 'не определена'}",
-                 f"Проверка VID       : {d.get('vid_verdict', '—')}"]
-
-        ui = d.get("usb_info") or {}
-        cur = ui.get("max_current")
-        speed = ui.get("speed")
-        lines.append(f"USB-порт           : {speed or '— (хаб не найден)'}")
-        lines.append(f"Declared Power     : {cur} mA" if cur else "Declared Power     : —")
-
-        if disk:
-            lines += [f"Диск               : {disk['model']} ({disk['gb']} GB, разделов: {disk['parts']})",
-                      f"Device Revision    : {disk['fw']}"]
-        lines.append("-" * 76)
-
-        if ll.get("inq_family"):
-            lines.append(f"Определён по INQUIRY  : {ll['inq_family']} "
-                         f"(маркер контроллера, независимо от VID)")
-
-        if ctrl_vendor or ctrl_part:
-            lines.append(f"Controller Vendor     : {ctrl_vendor or '—'}")
-            part_line = ctrl_part or "—"
-            if ctrl_fw:
-                part_line += f" - F/W {ctrl_fw}"
-            lines.append(f"Controller Part-Number: {part_line}")
-        elif ll.get("chip"):
-            lines.append("Controller Vendor     : (из вендорной команды)")
-            lines.append(f"Controller Part-Number: {ll['chip']}")
-        elif d.get("chip") and d["chip"] != "Не найдено в базе":
-            lines.append("Controller Vendor     : (по базе VID:PID)")
-            lines.append(f"Controller Part-Number: {d['chip']}")
-        else:
-            lines.append("Controller Part-Number: не определён (см. «Маркировка чипов» или вставьте данные из ChipGenius)")
-
-        if flash_line:
-            lines.append(f"Flash ID code      : {flash_line}")
-            fid_key_for_extra = (learned.get("flash_id") or "")[:8]
-            if not fid_key_for_extra and chip_info.get("flash_id"):
-                fid_key_for_extra = chip_info["flash_id"][:8]
-            if not fid_key_for_extra and ll.get("flash"):
-                fid_key_for_extra = (ll["flash"]["fl_line"].split(" ")[0])[:8]
-            for blk in flash_extra_blocks(fid_key_for_extra):
-                lines.append(blk)
-        elif ll.get("probe"):
-            lines.append(f"Flash ID code      : не определён ({ll['probe']}; Flash ID не найден)")
-        elif ll.get("error"):
-            lines.append(f"Flash ID code      : {ll['error']}")
-        else:
-            lines.append("Flash ID code      : не определён")
-
-        if ll.get("real_gb") is not None:
-            lines.append(f"Реальный объём     : {ll['real_gb']} GB (по READ CAPACITY)")
-            if ll.get("capacity_note"):
-                lines.append(f"Сверка объёма      : {ll['capacity_note']}")
-
-        if ll.get("speed"):
-            lines.append(f"Скорость           : {ll['speed']}")
-
-        cap = ll.get("capacity")
-        if cap:
-            lines.append(f"Проверка ёмкости   : заявлено {cap['claimed_gb']} GB — {cap['verdict']}")
-            for det in cap.get("details", []):
-                lines.append(f"                     {det}")
-            if ll.get("real_gb") is not None:
-                claimed = cap.get("claimed_gb") or 0
-                real = ll.get("real_gb") or 0
-                if claimed > 0 and real < claimed * 0.5:
-                    lines.append(f"ВЕРДИКТ            : ОБМАНКА — реально {real} GB из заявленных {claimed} GB")
-                elif claimed > 0 and real >= claimed * 0.5:
-                    lines.append(f"ВЕРДИКТ            : объём честный — реальный {real} GB соответствует заявленному")
-
-        parts_info = ll.get("partitions")
-        if parts_info:
-            lines.append(f"Разделы            : {parts_info.get('verdict', '—')}")
-            for det in parts_info.get("details", []):
-                lines.append(f"                     {det}")
-
-        surf = ll.get("surface")
-        if surf:
-            lines.append(f"Тест поверхности   : {surf.get('verdict', '—')}")
-            if surf.get("ok_gb") is not None:
-                lines.append(f"  читается: {surf['ok_gb']} GB, сбойных: {surf.get('err_gb', 0)} GB")
-            if surf.get("speed"):
-                lines.append(f"  средняя скорость чтения: {surf['speed']} МБ/с")
-
-        if ll.get("probe"):
-            lines.append(f"Вендорная команда  : {ll['probe']}")
-        if ll.get("dump"):
-            lines.append(f"Dump (64 байта)    : {ll['dump']}")
-
-        llfmt = ll.get("ll_format") if isinstance(ll, dict) else None
-        if llfmt:
-            lines.append("-" * 76)
-            lines.append("НИЗКОУРОВНЕВЫЙ ФОРМАТ:")
-            for name, res in llfmt:
-                lines.append(f"  {name:<22}: {res}")
-
-        rescue = ll.get("rescue") if isinstance(ll, dict) else None
-        if rescue:
-            lines.append("-" * 76)
-            lines.append("РЕЖИМ РЕАНИМАЦИИ:")
-            for name, res in rescue:
-                lines.append(f"  {name:<22}: {res}")
-
-        lines += ["-" * 76,
-                  f"Рекомендуемая утилита: {d['tool']}",
-                  f"Где скачать          : {d.get('tool_src', SEARCH_HINT)}",
-                  f"Ссылки на прошивки   : {links_str}",
-                  "                     (кнопка «Открыть прошивку» запустит браузер)",
-                  "=" * 76, ""]
-        return "\n".join(lines)
-
-    def on_select(self, event=None):
-        sel = self.tree.selection()
-        if not sel:
-            return
-        self.txt.delete(1.0, tk.END)
-        try:
-            idx = int(sel[0])
-            self.txt.insert(tk.END, self.format_report(self.devices[idx]))
-        except (ValueError, IndexError):
-            pass
-
-    def copy_text(self):
-        text = self.txt.get(1.0, tk.END).strip()
-        if not text:
-            return
-        self.root.clipboard_clear()
-        self.root.clipboard_append(text)
-        self.root.update()
-
-    def save_json(self):
-        if not self.devices:
-            return
-        path = filedialog.asksaveasfilename(
-            defaultextension=".json", filetypes=[("JSON", "*.json")],
-            initialfile="report.json",
-        )
-        if not path:
-            return
-        try:
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump(self.devices, f, ensure_ascii=False, indent=2, default=str)
-        except Exception as e:
-            messagebox.showerror("Ошибка сохранения", str(e))
-
-
-if __name__ == "__main__":
-    root = tk.Tk()
-    app = ModernChipGenius(root)
-    root.mainloop()
-
+                ("Открыть прошивку", self.open_firmware
