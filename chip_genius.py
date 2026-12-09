@@ -2422,7 +2422,6 @@ class ModernChipGenius:
         self.lbl_status.pack(side=tk.RIGHT)
 
         btns1 = ttk.Frame(self.root, style="Tool.TFrame", padding=(10, 2))
-        btns1        btns1 = ttk.Frame(self.root, style="Tool.TFrame", padding=(10, 2))
         btns1.pack(fill=tk.X)
         for text, cmd in (
                 ("Сканировать", self.scan),
