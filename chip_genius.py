@@ -2,21 +2,15 @@ import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 import subprocess
 import threading
+import json
 import re
 import ctypes
 import webbrowser
 from datetime import datetime
 
-try:
-    import wmi
-    import pythoncom
-    HAS_WMI = True
-except ImportError:
-    HAS_WMI = False
-
 
 # =====================================================================
-# РАСШИРЕННАЯ БАЗА КОНТРОЛЛЕРОВ И УТИЛИТ (FLASHFIX DATABASE v6.1)
+# РАСШИРЕННАЯ БАЗА КОНТРОЛЛЕРОВ И УТИЛИТ (FLASHFIX DATABASE v6.2)
 # =====================================================================
 CONTROLLER_DB = {
     # --- PHISON ---
@@ -32,7 +26,7 @@ CONTROLLER_DB = {
     ("13FE", "4200"): ("Phison PS2251-68", "Phison USB 2.0 Reference", "Phison UPTOOL v2.093"),
     ("13FE", "3E00"): ("Phison PS2251-60 / PS2251-61", "Phison USB 2.0 Reference", "Phison MPALL v3.63"),
     ("13FE", "3100"): ("Phison (Boot ROM / Test Mode)", "Phison Emergency Mode", "Замкните контакты NAND и шейте Phison MPALL / ST-TOOL"),
-    ("13FE", "3600"): ("Phison (PRAM / ISP Boot Mode)", "Phison Recovery Mode", "Phison MPALL (выберите прошивку Burner + Firmware)"),
+    ("13FE", "3600"): ("Phison (PRAM / ISP Boot Mode)", "Phison Recovery Mode", "Phison MPALL (выберите Burner + Firmware)"),
 
     # --- SILICON MOTION (SMI) ---
     ("090C", "1000"): ("Silicon Motion SM3257EN / SM3267 / SM3268 / SM3271 / SM3281", "SMI Reference / Transcend / A-Data / Lexar", "SMI MPTool (Dyna Mass Storage)"),
@@ -71,7 +65,7 @@ CONTROLLER_DB = {
     ("1516", "1628"): ("Skymedi SK6211 / SK6215 / SK6221", "Skymedi USB Flash", "Skymedi PDT (Production Tool)"),
     ("1307", "0165"): ("USBest UT165 / ITE IT1165", "USBest / PQI / Apacer", "USBest UT165 MPTool"),
 
-    # --- SANDISK / WD (PROPRIETARY) ---
+    # --- SANDISK / WD ---
     ("0781", "5567"): ("SanDisk Proprietary Controller", "SanDisk Cruzer Blade", "Аппаратный контроллер SanDisk (публичных MPTool нет)"),
     ("0781", "5581"): ("SanDisk USB 3.0 Controller", "SanDisk Ultra USB 3.0", "Аппаратный контроллер SanDisk (публичных MPTool нет)"),
     ("0781", "5583"): ("SanDisk Ultra Fit Controller", "SanDisk Ultra Fit USB 3.0/3.1", "Аппаратный контроллер SanDisk (публичных MPTool нет)"),
@@ -116,9 +110,6 @@ VENDOR_DB = {
     "045E": "Microsoft Corp.",
 }
 
-# =====================================================================
-# БАЗА ПРОИЗВОДИТЕЛЕЙ И ЧИПОВ ПАМЯТИ NAND (FLASH ID DECODER)
-# =====================================================================
 NAND_MAKER_DB = {
     "EC": "Samsung Electronics (K9 / V-NAND)",
     "98": "Kioxia / Toshiba Memory (TC58 / TH58 / BiCS)",
@@ -156,7 +147,7 @@ NAND_KNOWN_CHIPS = {
 
 def is_admin():
     try:
-        return ctypes.windll.shell32.IsUserAnAdmin()
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
     except Exception:
         return False
 
@@ -168,3 +159,13 @@ def format_bytes(size_bytes):
     gib = size_bytes / (1000 ** 3)
     return f"{gb:.2f} ГиБ ({gib:.1f} ГБ / {size_bytes:,} байт)"
 
+
+def run_ps_json(ps_script):
+    full_cmd = (
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+        + ps_script
+        + " | ConvertTo-Json -Depth 3 -Compress"
+    )
+    proc = subprocess.run(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command", full_cmd],
+        capture_output=True,
