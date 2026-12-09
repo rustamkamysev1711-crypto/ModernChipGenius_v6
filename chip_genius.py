@@ -119,6 +119,8 @@ CHIP_TOOLS_DB = {
     "ASM2351": "ASMedia MPTool (USB to NVMe)",
     "ASM2362": "ASMedia MPTool (USB 3.1 Gen2 to NVMe)",
     "ASM2364": "ASMedia MPTool (USB 3.2 to NVMe)",
+    "CH370": "WCH CH3xx: перепрошивание не требуется (готовый контроллер)",
+    "PL2507": "Prolific PL25xx MPTool (картридеры/бриджи)",
 }
 
 PID_TOOLS_DB = {
@@ -145,6 +147,12 @@ PID_TOOLS_DB = {
     "05DC:A800": "Lexar: чаще Phison — MPALL по тегу контроллера",
     "346D:5678": "FirstChip U3 MpTool v3.31+ (FC1178/FC1179): настройте Flash ID и режим, "
                  "затем Format — тег конфигурации вида FC3379 указывает на готовую сборку",
+    "0C76:0000": "MP-утилита JMTek / пробуйте SMI MPTool — у сборных с JMTek внутри часто SMI",
+    "1A86:0100": "Утилита не требуется (CH37x — готовый контроллер, перепрошивается WCH-утилитой)",
+    "067B:2301": "Prolific: PL25xx MPTool (картридеры)",
+    "1908:0225": "Сборная флешка: смотрите маркировку чипов кнопкой «Маркировка чипов»",
+    "03EB:0000": "Atmel: USB-MSC микроконтроллер — перепрошиванию MP-утилитой не подлежит",
+    "1221:0000": "Сборная флешка: по маркировке чипов определяйте контроллер",
 }
 
 VID_TOOLS_DB = {
@@ -171,6 +179,17 @@ VID_TOOLS_DB = {
     "0BC2": "Seagate: бридж ASMedia/JMicron — обновление прошивки бокса",
     "1058": "Western Digital: готовый диск — перепрошиванию утилитами не подлежит",
     "346D": "FirstChip/Yisheng: U3 MpTool (FC1178/FC1179, YS-серия) — сборка по тегу конфигурации",
+    "0C76": "JMTek/K&E: сборные флешки — внутри часто SMI или Alcor, смотрите маркировку",
+    "1A86": "QinHeng (WCH): CH37x — готовый контроллер, перепрошиванию не подлежит",
+    "067B": "Prolific: PL25xx MPTool (картридеры/бриджи)",
+    "1221": "Kingmore: сборные флешки — по маркировке чипов",
+    "03EB": "Atmel: USB-MSC микроконтроллеры",
+    "0FCE": "Sony Ericsson/Sony OEM",
+    "1908": "Gemalto/кардридеры сборные",
+    "1622": "Weme: кардридеры/сборные флешки",
+    "0D7D": "Apex One: сборные флешки",
+    "0BF8": "OKI: сборные устройства",
+    "066F": "SIGMATEL: сборные MP3/флеш",
 }
 
 SEARCH_HINT = "Где взять: usbdev.ru (раздел «Файлы»), flashboot.ru — поиск по VID/PID или тегу контроллера"
@@ -243,6 +262,15 @@ FIRMWARE_LINKS_DB = {
     "Netac": [
         ("usbdev.ru — поиск по Netac", "https://www.usbdev.ru/?s=netac"),
     ],
+    "JMTek": [
+        ("usbdev.ru — поиск по JMTek", "https://www.usbdev.ru/?s=jmtek"),
+    ],
+    "QinHeng (WCH)": [
+        ("WCH — официальные драйверы и утилиты", "https://www.wch-ic.com/"),
+    ],
+    "Prolific": [
+        ("usbdev.ru — поиск по Prolific", "https://www.usbdev.ru/?s=prolific"),
+    ],
 }
 FIRMWARE_LINKS_FALLBACK = [
     ("usbdev.ru — поиск по VID/PID", "https://www.usbdev.ru/"),
@@ -269,6 +297,22 @@ VID_FAMILIES = {
     "2109": "VIA Labs (хабы/бриджи)", "0BC2": "Seagate (бридж)",
     "1058": "Western Digital", "0930": "Toshiba",
     "346D": "FirstChip / Yisheng (FC1178/FC1179, YS-серия)",
+    "0C76": "JMTek / K&E (дешёвые сборные флешки)",
+    "1A86": "QinHeng (WCH) — CH37x/CH34x",
+    "03EB": "Atmel (USB-MSC микроконтроллеры)",
+    "0FCE": "Sony Ericsson / Sony (OEM)",
+    "1221": "Kingmore (сборные флешки)",
+    "1908": "Gemalto / сборные кардридеры",
+    "1D6B": "USB-IF (стандартный хаб — не флешка)",
+    "A0BC": "Extreme Speed (сборные флешки)",
+    "067B": "Prolific (PL25xx картридеры/бриджи)",
+    "066F": "SIGMATEL (сборные MP3/флеш)",
+    "1A79": "Basilisk / сборные устройства",
+    "1622": "Weme (сборные кардридеры)",
+    "0BF8": "OKI (сборные устройства)",
+    "0D7D": "Apex One (сборные флешки)",
+    "2870": "Паразитный VID сборных флешек (часто рисуют)",
+    "0001": "Формально неверный VID — почти всегда подделка",
 }
 GENERIC_STRINGS = ("GENERIC", "MASS STORAGE", "USB FLASH", "FLASH DISK", "USB DISK")
 
@@ -278,6 +322,16 @@ def assess_vid(vid, pid, name, controllers_db):
     if vid in ("0000", "FFFF"):
         return ("VID нулевой: прошивка слетела (Boot-режим) или контроллер не отдал дескрипторы. "
                 "Запускайте родную MP-утилиту"), "Boot-режим"
+    if vid == "0001":
+        return ("VID 0001 формально не выдавался USB-IF ни одному производителю. "
+                "Практически всегда это подделка или сборная флешка с нарисованным VID. "
+                "Опознавайте по маркировке чипов (кнопка «Маркировка чипов»)."), None
+    if vid == "1D6B":
+        return ("VID 1D6B — стандартный Linux-хаб: это не флешка, а хаб или "
+                "эмулятор. Проверьте, что опрашиваете накопитель."), None
+    if vid == "2870":
+        return ("VID 2870 — паразитный: часто рисуют на дешёвых сборных флешках. "
+                "Полагаться на него нельзя — смотрите маркировку чипов."), None
     fam = VID_FAMILIES.get(vid)
     known_pair = f"{vid}:{pid}" in controllers_db
     name_up = (name or "").upper()
@@ -356,6 +410,24 @@ MARKING_GUIDE = {
         "controller": "У фирменных Netac часто свой контроллер (маркировка NT...) или Maxio MAS0902/MAS1102.",
         "nand": "H27U..., TH58..., MT29F..., YMTC FGB...",
         "action": "Утилита — Netac MPTool или Maxio MPTool (по маркировке контроллера).",
+    },
+    "JMTek": {
+        "controller": "Маркировка вида JMT-xxx или мелкий чип без явной маркировки. "
+                      "Внутри часто стоит SMI или Alcor — ищите SM32/AU/SC коды.",
+        "nand": "H27U..., TH58..., MT29F...",
+        "action": "Если нашли SM32xx — утилита SMI MPTool; AU69xx — AlcorMP. "
+                  "Иначе пробуйте универсальный сбор MP-утилиты по VID:PID на flashboot.ru.",
+    },
+    "QinHeng (WCH)": {
+        "controller": "Маркировка CH370/CH372/CH375 — готовый USB-MSC контроллер с встроенной прошивкой.",
+        "nand": "Часто SPI NOR (W25Qxx) рядом — это только конфигурация, не память данных.",
+        "action": "Перепрошиванию MP-утилитами флешек не подлежит: CH37x не умеет работать "
+                  "с NAND напрямую. Это контроллер для карт памяти и готовых модулей.",
+    },
+    "Prolific": {
+        "controller": "Маркировка PL2507, PL2515, PL2571 (кардридеры и бриджи).",
+        "nand": "Память в кардридере — карта SD/microSD, не чип.",
+        "action": "Утилита — Prolific PL25xx MPTool (если это бридж). Для флешек Prolific не используется.",
     },
     "Неизвестно": {
         "controller": "Сфотографируйте плату и самую крупную маркировку на чипах — по ней опознают "
@@ -551,6 +623,26 @@ CHIP_INFO_DB = {
         "controller_part": "VL711 / VL715 (USB-бридж)",
         "fw": "VL",
     },
+    "0C76:0000": {
+        "controller_vendor": "JMTek",
+        "controller_part": "JMTek USBflash (сборные флешки, внутри часто SMI или Alcor)",
+        "fw": "JMT",
+    },
+    "1A86:0100": {
+        "controller_vendor": "QinHeng (WCH)",
+        "controller_part": "CH37x USB-MSC (готовый контроллер)",
+        "fw": "CH37",
+    },
+    "1622:2100": {
+        "controller_vendor": "Weme",
+        "controller_part": "Картридер/сборная флешка",
+        "fw": "WEM",
+    },
+    "A0BC:0000": {
+        "controller_vendor": "Extreme Speed (сборные)",
+        "controller_part": "Сборная флешка, контроллер не определён",
+        "fw": "—",
+    },
 }
 
 FLASH_ID_DB = {
@@ -609,6 +701,19 @@ DEFAULT_DATABASE = {
         "1058": "Western Digital Technologies",
         "0930": "Toshiba Corporation",
         "346D": "FirstChip / Yisheng (сборные флешки)",
+        "0C76": "JMTek, LLC.",
+        "1A86": "QinHeng Electronics (WCH)",
+        "03EB": "Atmel Corporation",
+        "0FCE": "Sony Ericsson Mobile Communications",
+        "1221": "Kingmore (сборные флешки)",
+        "1908": "Gemalto / сборные кардридеры",
+        "1D6B": "Linux Foundation (стандартные хабы)",
+        "A0BC": "Extreme Speed (сборные флешки)",
+        "067B": "Prolific Technology, Inc.",
+        "066F": "Sigmatel Inc.",
+        "1622": "Weme (кардридеры)",
+        "0BF8": "OKI Electric Industry",
+        "0D7D": "Apex One",
     },
     "controllers": {
         "13FE:3200": "Phison PS2231 / PS2251 (старая серия, USB 2.0)",
@@ -640,6 +745,10 @@ DEFAULT_DATABASE = {
         "174C:2362": "ASMedia ASM2362 (USB 3.1 Gen2 to NVMe Bridge)",
         "174C:55AA": "ASMedia ASM2351 / ASM2335 (бриджи)",
         "2109:0711": "VIA Labs VL711 / VL715 (USB-бридж)",
+        "0C76:0000": "JMTek USBflash (сборные флешки, внутри часто SMI/Alcor)",
+        "1A86:0100": "QinHeng CH37x (готовый USB-MSC контроллер)",
+        "1622:2100": "Weme картридер/сборная флешка",
+        "A0BC:0000": "Extreme Speed (сборная флешка, контроллер не определён)",
     },
     "nand_vendors": {
         "98": "Kioxia (Toshiba)",
@@ -800,6 +909,9 @@ INQ_MARKERS = [
     (b"YS90", "FirstChip / Yisheng"),
     (b"FC11", "FirstChip / Yisheng"),
     (b"SK62", "Skymedi"),
+    (b"CH37", "QinHeng (WCH)"),
+    (b"JMT", "JMTek"),
+    (b"PL25", "Prolific"),
 ]
 
 
@@ -876,7 +988,7 @@ def is_admin():
 
 
 def fetch_url_text(url, timeout=15):
-    req = urllib.request.Request(url, headers={"User-Agent": "ModernChipGenius/8.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "ModernChipGenius/8.1"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.read().decode("utf-8", errors="replace")
 
@@ -1058,6 +1170,8 @@ CHIP_NAME_PATTERNS = [
     rb"(SK62[0-9]{2})",
     rb"(MAS[01][0-9]{3})",
     rb"(FC11[0-9]{2}[A-Z]{0,2}|FC33[0-9]{2})",
+    rb"(CH37[0-9A-Z]{1,3})",
+    rb"(PL25[0-9]{2})",
 ]
 
 
@@ -1642,7 +1756,7 @@ class ModernChipGenius:
     def __init__(self, root):
         self.root = root
         badge = "[Администратор]" if is_admin() else "[Обычный режим]"
-        self.root.title(f"Modern ChipGenius v8.0 {badge}")
+        self.root.title(f"Modern ChipGenius v8.1 {badge}")
         self.root.geometry("1200x900")
         self.root.minsize(1000, 700)
         self.db = self.load_db()
@@ -1800,7 +1914,7 @@ class ModernChipGenius:
         if hasattr(self, "btn_upd"):
             self.btn_upd.config(state=tk.NORMAL, text="Обновить базу")
         self.refresh_db_status()
-        self.scan()
+        self.safe_scan()
         if silent:
             if report:
                 self.journal_write("База обновлена: " + "; ".join(report))
@@ -1986,7 +2100,7 @@ class ModernChipGenius:
             initialvalue=parsed.get("flash_id", ""),
             parent=self.root) or ""
 
-        learned.pop(key, None)  # старую запись по VID:PID убираем — она мешала всем флешкам
+        learned.pop(key, None)
         learned[serial] = {
             "vidpid": key,
             "controller_vendor": controller_vendor.strip(),
@@ -2293,7 +2407,7 @@ class ModernChipGenius:
         except Exception:
             pass
 
-    # ---------- Сканирование ----------
+    # ---------- Сканирование (трёхэтапная привязка диска) ----------
 
     def scan(self):
         if self.scanning:
@@ -2345,18 +2459,33 @@ class ModernChipGenius:
                 is_stor = ("ЗАПОМИНАЮЩЕЕ" in (dev.Name or "").upper()
                            or "MASS STORAGE" in (dev.Name or "").upper()
                            or "USBSTOR" in (dev.Service or "").upper())
+                # Этап 1: по серийному номеру в PNP-идентификаторе диска
                 if len(clean_ser) >= 4:
                     for d in disks:
                         if not d["used"] and clean_ser in d["pnp"]:
                             linked = d
                             d["used"] = True
                             break
+                # Этап 2: первое свободное масс-стородж устройство
                 if not linked and is_stor:
                     for d in disks:
                         if not d["used"]:
                             linked = d
                             d["used"] = True
                             break
+                # Этап 3: по бренду в имени устройства (SanDisk, Kingston, ...)
+                if not linked and is_stor:
+                    name_up = (dev.Name or "").upper()
+                    brand_words = ("SANDISK", "KINGSTON", "TRANSCEND", "LEXAR",
+                                   "ADATA", "TOSHIBA", "GOODRAM", "PATRIOT",
+                                   "NETAC", "SONY", "CORSAIR", "SILICON POWER",
+                                   "PNY", "VERBATIM", "APACER", "QUMO", "SAMSUNG")
+                    if any(bw in name_up for bw in brand_words):
+                        for d in disks:
+                            if not d["used"]:
+                                linked = d
+                                d["used"] = True
+                                break
                 ll = None
                 if linked:
                     try:
@@ -2500,81 +2629,4 @@ class ModernChipGenius:
 
         if ll.get("real_gb") is not None:
             lines.append(f"Реальный объём     : {ll['real_gb']} GB (по READ CAPACITY)")
-            if ll.get("capacity_note"):
-                lines.append(f"Сверка объёма      : {ll['capacity_note']}")
-
-        if ll.get("speed"):
-            lines.append(f"Скорость           : {ll['speed']}")
-
-        cap = ll.get("capacity")
-        if cap:
-            lines.append(f"Проверка ёмкости   : заявлено {cap['claimed_gb']} GB — {cap['verdict']}")
-            for det in cap.get("details", []):
-                lines.append(f"                     {det}")
-
-        if ll.get("probe"):
-            lines.append(f"Вендорная команда  : {ll['probe']}")
-        if ll.get("dump"):
-            lines.append(f"Dump (64 байта)    : {ll['dump']}")
-
-        llfmt = ll.get("ll_format") if isinstance(ll, dict) else None
-        if llfmt:
-            lines.append("-" * 76)
-            lines.append("НИЗКОУРОВНЕВЫЙ ФОРМАТ:")
-            for name, res in llfmt:
-                lines.append(f"  {name:<22}: {res}")
-
-        rescue = ll.get("rescue") if isinstance(ll, dict) else None
-        if rescue:
-            lines.append("-" * 76)
-            lines.append("РЕЖИМ РЕАНИМАЦИИ:")
-            for name, res in rescue:
-                lines.append(f"  {name:<22}: {res}")
-
-        lines += ["-" * 76,
-                  f"Рекомендуемая утилита: {d['tool']}",
-                  f"Где скачать          : {d.get('tool_src', SEARCH_HINT)}",
-                  f"Ссылки на прошивки   : {links_str}",
-                  "                     (кнопка «Открыть прошивку» запустит браузер)",
-                  "=" * 76, ""]
-        return "\n".join(lines)
-
-    def on_select(self, event=None):
-        sel = self.tree.selection()
-        if not sel:
-            return
-        self.txt.delete(1.0, tk.END)
-        try:
-            idx = int(sel[0])
-            self.txt.insert(tk.END, self.format_report(self.devices[idx]))
-        except (ValueError, IndexError):
-            pass
-
-    def copy_text(self):
-        text = self.txt.get(1.0, tk.END).strip()
-        if not text:
-            return
-        self.root.clipboard_clear()
-        self.root.clipboard_append(text)
-        self.root.update()
-
-    def save_json(self):
-        if not self.devices:
-            return
-        path = filedialog.asksaveasfilename(
-            defaultextension=".json", filetypes=[("JSON", "*.json")],
-            initialfile="report.json",
-        )
-        if not path:
-            return
-        try:
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump(self.devices, f, ensure_ascii=False, indent=2, default=str)
-        except Exception as e:
-            messagebox.showerror("Ошибка сохранения", str(e))
-
-
-if __name__ == "__main__":
-    root = tk.Tk()
-    app = ModernChipGenius(root)
-    root.mainloop()
+            if ll
