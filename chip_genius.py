@@ -39,6 +39,15 @@ REMOTE_DB_URL = (
 )
 UPDATE_INTERVAL_DAYS = 7
 
+
+def log_file(msg):
+    try:
+        with open(LOG_FILENAME, "a", encoding="utf-8") as f:
+            f.write(time.strftime("[%Y-%m-%d %H:%M:%S] ") + msg + "\n")
+    except Exception:
+        pass
+
+
 # ---------- Рекомендации утилит прошивания ----------
 
 CHIP_TOOLS_DB = {
@@ -779,7 +788,6 @@ def detect_family_by_inquiry(inq):
 
 RAW_PATH_PREFIX = "\\\\.\\"
 
-
 GENERIC_READ = 0x80000000
 GENERIC_WRITE = 0x40000000
 FILE_SHARE_READ = 0x00000001
@@ -839,7 +847,7 @@ def is_admin():
 
 
 def fetch_url_text(url, timeout=15):
-    req = urllib.request.Request(url, headers={"User-Agent": "ModernChipGenius/8.4"})
+    req = urllib.request.Request(url, headers={"User-Agent": "ModernChipGenius/8.5"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.read().decode("utf-8", errors="replace")
 
@@ -920,8 +928,8 @@ def _cm_get_address(devinst):
 
 def get_usb_info(vid, pid, did=None):
     """Скорость шины (bcdUSB) и максимальный ток (bMaxPower) через хаб.
-    Поднимаемся по дереву устройств до хаба: у составных устройств прямой
-    родитель — composite-узел, а не хаб."""
+    Поднимаемся по дереву устройств и пробуем открыть интерфейс хаба у
+    каждого предка: у внешних хабов и переходников слова HUB в имени нет."""
     result = {"speed": None, "max_current": None}
     if not did:
         return result
@@ -929,29 +937,30 @@ def get_usb_info(vid, pid, did=None):
     kernel32 = ctypes.windll.kernel32
     devinst = ctypes.c_ulong(0)
     if cfg.CM_Locate_DevNodeW(ctypes.byref(devinst), did, 0) != 0:
+        log_file(f"USB-инфо: устройство не найдено в дереве ({did})")
         return result
-    hub_id = None
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    hub = None
     node = devinst
-    for _ in range(5):
+    for level in range(1, 7):
         parent = ctypes.c_ulong(0)
         if cfg.CM_Get_Parent(ctypes.byref(parent), node, 0) != 0:
+            log_file(f"USB-инфо: цепочка предков кончилась на уровне {level}")
             break
         buf = ctypes.create_unicode_buffer(512)
         if cfg.CM_Get_Device_IDW(parent, buf, 512, 0) != 0:
             break
-        if "HUB" in buf.value.upper():
-            hub_id = buf.value
+        hub_path = ("\\\\?\\" + buf.value.replace("\\", "#").lower()
+                    + "#{" + GUID_DEVINTERFACE_USB_HUB + "}")
+        h = kernel32.CreateFileW(hub_path, GENERIC_READ | GENERIC_WRITE,
+                                 FILE_SHARE_READ | FILE_SHARE_WRITE, None,
+                                 OPEN_EXISTING, 0, None)
+        if h not in (INVALID_HANDLE_VALUE, 0xFFFFFFFFFFFFFFFF):
+            hub = h
             break
         node = parent
-    if not hub_id:
-        return result
-    hub_path = ("\\\\?\\" + hub_id.replace("\\", "#").lower()
-                + "#{" + GUID_DEVINTERFACE_USB_HUB + "}")
-    kernel32.CreateFileW.restype = wintypes.HANDLE
-    hub = kernel32.CreateFileW(hub_path, GENERIC_READ | GENERIC_WRITE,
-                               FILE_SHARE_READ | FILE_SHARE_WRITE, None,
-                               OPEN_EXISTING, 0, None)
-    if hub in (INVALID_HANDLE_VALUE, 0xFFFFFFFFFFFFFFFF):
+    if hub is None:
+        log_file("USB-инфо: интерфейс хаба не открылся ни на одном уровне предков")
         return result
     try:
         def get_desc(portn, wvalue, length):
@@ -968,15 +977,10 @@ def get_usb_info(vid, pid, did=None):
                 return None
             return req.raw[12:12 + ret.value]
 
-        port = _cm_get_address(devinst)
-        order = []
-        if port:
-            order.append(port)
-        order += [n for n in range(1, 33) if n != port]
         vid_i, pid_i = int(vid, 16), int(pid, 16)
         found_port = None
         dev_desc = None
-        for p in order:
+        for p in range(1, 33):
             d = get_desc(p, 0x0100, 18)
             if d and len(d) >= 12:
                 if (d[8] | (d[9] << 8)) == vid_i and (d[10] | (d[11] << 8)) == pid_i:
@@ -984,6 +988,7 @@ def get_usb_info(vid, pid, did=None):
                     dev_desc = d
                     break
         if found_port is None:
+            log_file(f"USB-инфо: хаб открыт, но устройство {vid}:{pid} не найдено на портах 1–32")
             return result
         cfg_desc = get_desc(found_port, 0x0200, 64)
         bcd_usb = 0
@@ -1363,37 +1368,39 @@ def benchmark_read(handle, block_size=512, blocks=16384):
     return tuple(results)
 
 
-# ---------- Замер скорости записи ----------
+# ---------- Замер скорости записи (SCSI WRITE(10)) ----------
 
-def _raw_write(handle, offset, payload):
-    kernel32 = ctypes.windll.kernel32
-    high = wintypes.LONG(offset >> 32)
-    kernel32.SetFilePointer(handle, wintypes.DWORD(offset & 0xFFFFFFFF),
-                            ctypes.byref(high), FILE_BEGIN)
-    written = wintypes.DWORD(0)
-    ok = kernel32.WriteFile(handle, payload, len(payload),
-                            ctypes.byref(written), None)
-    return bool(ok) and written.value == len(payload)
-
-
-def benchmark_write(handle, block_size=1024 * 1024, blocks=64):
-    """Замер скорости записи: 64 МБ нулей в начале и в середине диска.
-    ДАННЫЕ НА ЭТИХ УЧАСТКАХ ПЕРЕЗАПИСЫВАЮТСЯ — вызывать только с подтверждением."""
-    total = get_disk_size(handle)
-    if not total:
+def benchmark_write(handle, blocks=64):
+    """Замер скорости записи через SCSI WRITE(10): 64 МБ нулей в начале
+    и в середине диска. ДАННЫЕ НА ЭТИХ УЧАСТКАХ ПЕРЕЗАПИСЫВАЮТСЯ —
+    вызывать только с подтверждением."""
+    rc = read_capacity(handle)
+    if not rc:
         return None
+    last_lba, bs = rc
+    total_blocks = last_lba + 1
+    chunk_blocks = max(1, (1024 * 1024) // bs)
+    payload = b"\x00" * (chunk_blocks * bs)
     results = []
-    payload = b"\x00" * block_size
-    for offset in (0, total // 2):
+    for lba0 in (0, total_blocks // 2):
         t0 = time.perf_counter()
         ok_count = 0
         for i in range(blocks):
-            if not _raw_write(handle, offset + i * block_size, payload):
+            lba = lba0 + i * chunk_blocks
+            if lba + chunk_blocks > total_blocks:
+                break
+            cdb = [0x2A, 0x00,
+                   (lba >> 24) & 0xFF, (lba >> 16) & 0xFF,
+                   (lba >> 8) & 0xFF, lba & 0xFF,
+                   0x00,
+                   (chunk_blocks >> 8) & 0xFF, chunk_blocks & 0xFF,
+                   0x00]
+            if not send_raw_cdb(handle, cdb, timeout=30, retries=1, data_out=payload):
                 break
             ok_count += 1
         dt = time.perf_counter() - t0
         if dt > 0 and ok_count:
-            results.append(round(ok_count * block_size / (1024 * 1024) / dt, 2))
+            results.append(round(ok_count * chunk_blocks * bs / (1024 * 1024) / dt, 2))
         else:
             results.append(None)
     return tuple(results)
@@ -1756,7 +1763,7 @@ class ModernChipGenius:
     def __init__(self, root):
         self.root = root
         badge = "[Администратор]" if is_admin() else "[Обычный режим]"
-        self.root.title(f"Modern ChipGenius v8.4 {badge}")
+        self.root.title(f"Modern ChipGenius v8.5 {badge}")
         self.root.geometry("1200x900")
         self.root.minsize(1000, 700)
         self.db = self.load_db()
@@ -1767,6 +1774,7 @@ class ModernChipGenius:
         self.capturing = False
         self.cdb_dict = {}
         self.capture_thread = None
+        self.btn_map = {}
         self.build_ui()
         self.load_captured_cdb()
         self.watcher = UsbWatcher(self.watch_queue)
@@ -1809,10 +1817,7 @@ class ModernChipGenius:
 
     def refresh_db_status(self):
         days = self.db_age_days()
-        if days is None:
-            txt = "База: не обновлялась"
-        else:
-            txt = f"База: {int(days)} дн. назад"
+        txt = "База: не обновлялась" if days is None else f"База: {int(days)} дн. назад"
         if hasattr(self, "lbl_status"):
             self.lbl_status.config(text=txt)
 
@@ -1945,11 +1950,7 @@ class ModernChipGenius:
             self.journal.see(tk.END)
         except Exception:
             pass
-        try:
-            with open(LOG_FILENAME, "a", encoding="utf-8") as f:
-                f.write(time.strftime("[%Y-%m-%d %H:%M:%S] ") + line + "\n")
-        except Exception:
-            pass
+        log_file(line)
 
     def poll_watch_queue(self):
         need_scan = False
@@ -1967,6 +1968,22 @@ class ModernChipGenius:
             self.save_db(self.db)
             self.safe_scan()
         self.root.after(300, self.poll_watch_queue)
+
+    # ---------- Кнопки с подсветкой нажатой ----------
+
+    def _mkbtn(self, parent, text, cmd):
+        b = tk.Button(parent, text=text, font=("Segoe UI", 9), relief="raised",
+                      padx=8, pady=3, bg="#f0f0f0", activebackground="#f0f0f0",
+                      command=lambda: self._press(text, cmd))
+        b.pack(side=tk.LEFT, padx=3)
+        self.btn_map[text] = b
+        return b
+
+    def _press(self, text, cmd):
+        for t, b in self.btn_map.items():
+            b.config(bg="#f0f0f0", activebackground="#f0f0f0")
+        self.btn_map[text].config(bg="#ffd77a", activebackground="#ffd77a")
+        cmd()
 
     # ---------- Захват вендорных команд ----------
 
@@ -2040,10 +2057,9 @@ class ModernChipGenius:
         self.cancel_event.set()
         self.journal_write("Стоп: запрос отмены активных процедур...")
 
-    # ---------- История устройства (по серийнику) ----------
+    # ---------- История устройства ----------
 
     def save_snapshot(self, dev, source="авто"):
-        """Сохраняет снимок состояния флешки в историю по серийному номеру."""
         serial = dev.get("serial", "")
         if not serial or serial in ("Нет", "Системный ID", ""):
             return
@@ -2082,10 +2098,9 @@ class ModernChipGenius:
             messagebox.showinfo(
                 "История устройства",
                 f"Для серийника «{serial}» истории пока нет.\n\n"
-                "Снимки сохраняются автоматически при завершении прошивания, "
-                "реанимации и «Запомнить устройство». Каждая запись фиксирует "
-                "контроллер, Flash ID, объём и скорость — так видно, что "
-                "изменилось после перепрошивания.")
+                "Снимки сохраняются автоматически при завершении операций. "
+                "Каждая запись фиксирует контроллер, Flash ID, объём и скорость — "
+                "так видно, что изменилось после перепрошивания.")
             return
         lines = [f"История флешки «{serial}» — {len(hist)} записей:", ""]
         for h in reversed(hist):
@@ -2102,7 +2117,7 @@ class ModernChipGenius:
         messagebox.showinfo("История устройства", "\n".join(lines))
         self.journal_write(f"История устройства «{serial}»: {len(hist)} записей")
 
-    # ---------- Полный тест поверхности ----------
+    # ---------- Тест поверхности ----------
 
     def surface_test_device(self):
         sel = self.tree.selection()
@@ -2131,18 +2146,15 @@ class ModernChipGenius:
         self.cancel_event.clear()
         self.reset_progress()
 
-        def log(msg):
-            self.root.after(0, lambda: self.journal_write(msg))
-
         def work():
             handle, err = open_device(disk["id"])
             if handle is None:
-                log(f"Тест поверхности: нет доступа (Код {err})")
+                self.journal_write(f"Тест поверхности: нет доступа (Код {err})")
                 self.root.after(0, self.reset_progress)
                 return
             try:
                 res = surface_scan(handle, cancel_event=self.cancel_event,
-                                   progress_cb=self.set_progress, log_cb=log)
+                                   progress_cb=self.set_progress, log_cb=self.journal_write)
             finally:
                 ctypes.windll.kernel32.CloseHandle(handle)
             if dev.get("ll") is None:
@@ -2183,24 +2195,20 @@ class ModernChipGenius:
                 "ВНИМАНИЕ: тест ПЕРЕЗАПИСЫВАЕТ 128 МБ нулями\n"
                 "(64 МБ в начале и 64 МБ в середине диска).\n"
                 "Файлы в этих местах будут уничтожены.\n\n"
-                "Покажет реальную скорость записи — главный признак фейка\n"
-                "(фейки пишут 0.00 или умирают на первых мегабайтах).\n\n"
+                "Покажет реальную скорость записи — главный признак фейка.\n\n"
                 "Запустить?"):
             return
         self.cancel_event.clear()
         self.reset_progress()
 
-        def log(msg):
-            self.root.after(0, lambda: self.journal_write(msg))
-
         def work():
             handle, err = open_device(disk["id"])
             if handle is None:
-                log(f"Тест записи: нет доступа (Код {err})")
+                self.journal_write(f"Тест записи: нет доступа (Код {err})")
                 self.root.after(0, self.reset_progress)
                 return
             try:
-                log("Тест записи: запись 64 МБ в начало и середину...")
+                self.journal_write("Тест записи: запись 64 МБ в начало и середину (SCSI WRITE)...")
                 r = benchmark_write(handle)
             finally:
                 ctypes.windll.kernel32.CloseHandle(handle)
@@ -2252,7 +2260,6 @@ class ModernChipGenius:
                                        f"Для устройства «{serial}» уже сохранены данные:\n"
                                        f"{existing.get('controller_part', '')}\n\nОбновить?"):
                 return
-
         paste = simpledialog.askstring(
             "Вставка из ChipGenius",
             "Вставьте строки из ChipGenius (можно обе):\n\n"
@@ -2282,7 +2289,6 @@ class ModernChipGenius:
             "Flash ID", "Flash ID код с чипа памяти (например: 8984643C):",
             initialvalue=parsed.get("flash_id", ""),
             parent=self.root) or ""
-
         learned.pop(key, None)
         learned[serial] = {
             "vidpid": key,
@@ -2298,9 +2304,7 @@ class ModernChipGenius:
             dev["serial"] = serial
             self.save_snapshot(dev, "запомнено вручную")
             self.safe_scan()
-            messagebox.showinfo("Запомнено",
-                                f"Сохранено для устройства «{serial}».\n"
-                                f"Теперь каждая флешка хранится отдельно.")
+            messagebox.showinfo("Запомнено", f"Сохранено для устройства «{serial}».")
         except Exception as e:
             messagebox.showerror("Ошибка", str(e))
 
@@ -2336,8 +2340,8 @@ class ModernChipGenius:
         if sel:
             try:
                 dev = self.devices[int(sel[0])]
-                verdict, fam = assess_vid(dev["vid"], dev["pid"], dev["name"],
-                                          self.db.get("controllers", {}))
+                _v, fam = assess_vid(dev["vid"], dev["pid"], dev["name"],
+                                     self.db.get("controllers", {}))
                 if fam:
                     family = fam
             except (ValueError, IndexError):
@@ -2362,8 +2366,8 @@ class ModernChipGenius:
             dev = self.devices[int(sel[0])]
         except (ValueError, IndexError):
             return
-        _verdict, fam = assess_vid(dev["vid"], dev["pid"], dev["name"],
-                                   self.db.get("controllers", {}))
+        _v, fam = assess_vid(dev["vid"], dev["pid"], dev["name"],
+                             self.db.get("controllers", {}))
         links = get_firmware_links(fam)
         remote_links = self.db.get("firmware_links", {})
         if fam and fam in remote_links:
@@ -2413,13 +2417,10 @@ class ModernChipGenius:
         self.cancel_event.clear()
         self.reset_progress()
 
-        def log(msg):
-            self.root.after(0, lambda: self.journal_write(msg))
-
         def work():
             steps, chip, flash, raw = rescue_probe(
                 disk["id"], dev["did"], dev["vid"],
-                self.db.get("nand_vendors", {}), log,
+                self.db.get("nand_vendors", {}), self.journal_write,
                 cancel_event=self.cancel_event,
                 progress_cb=self.set_progress)
             if dev.get("ll") is None:
@@ -2471,19 +2472,15 @@ class ModernChipGenius:
                 "к родной MP-утилите (MPALL, U3 MpTool, AlcorMP).\n\n"
                 "Продолжить?"):
             return
-        second = messagebox.askyesno(
-            "Подтверждение ещё раз",
-            "Последняя проверка: уничтожить ВСЕ данные на диске?")
-        if not second:
+        if not messagebox.askyesno(
+                "Подтверждение ещё раз",
+                "Последняя проверка: уничтожить ВСЕ данные на диске?"):
             return
         self.cancel_event.clear()
         self.reset_progress()
 
-        def log(msg):
-            self.root.after(0, lambda: self.journal_write(msg))
-
         def work():
-            steps = lowlevel_format(disk["id"], log,
+            steps = lowlevel_format(disk["id"], self.journal_write,
                                     cancel_event=self.cancel_event,
                                     progress_cb=self.set_progress)
             if dev.get("ll") is None:
@@ -2507,8 +2504,6 @@ class ModernChipGenius:
             style.theme_use("vista")
         except Exception:
             pass
-        style.configure("Tool.TFrame", padding=6)
-        style.configure("Tool.TButton", padding=(8, 4))
         style.configure("Status.TLabel", padding=(8, 4), anchor="w")
         style.configure("Hdr.TLabel", font=("Segoe UI", 11, "bold"))
 
@@ -2518,7 +2513,7 @@ class ModernChipGenius:
         self.lbl_status = ttk.Label(hdr, text="База: …")
         self.lbl_status.pack(side=tk.RIGHT)
 
-        btns1 = ttk.Frame(self.root, style="Tool.TFrame", padding=(10, 2))
+        btns1 = ttk.Frame(self.root, padding=(10, 2))
         btns1.pack(fill=tk.X)
         for text, cmd in (
                 ("Сканировать", self.scan),
@@ -2529,8 +2524,8 @@ class ModernChipGenius:
                 ("Реанимация", self.rescue_device),
                 ("Низкоуровн. формат", self.ll_format_device),
                 ("Стоп", self.stop_all)):
-            ttk.Button(btns1, text=text, style="Tool.TButton", command=cmd).pack(side=tk.LEFT, padx=3)
-        btns2 = ttk.Frame(self.root, style="Tool.TFrame", padding=(10, 2))
+            self._mkbtn(btns1, text, cmd)
+        btns2 = ttk.Frame(self.root, padding=(10, 2))
         btns2.pack(fill=tk.X)
         for text, cmd in (
                 ("Запомнить устройство", self.learn_device),
@@ -2539,10 +2534,9 @@ class ModernChipGenius:
                 ("Маркировка чипов", self.show_marking_guide),
                 ("Захват команд", self.capture_commands),
                 ("Открыть прошивку", self.open_firmware)):
-            ttk.Button(btns2, text=text, style="Tool.TButton", command=cmd).pack(side=tk.LEFT, padx=3)
-        self.btn_upd = ttk.Button(btns2, text="Обновить базу", style="Tool.TButton",
-                                  command=lambda: self.update_db_online(silent=False))
-        self.btn_upd.pack(side=tk.LEFT, padx=3)
+            self._mkbtn(btns2, text, cmd)
+        self.btn_upd = self._mkbtn(btns2, "Обновить базу",
+                                   lambda: self.update_db_online(silent=False))
 
         pframe = ttk.Frame(self.root, padding=(10, 2))
         pframe.pack(fill=tk.X)
@@ -2598,7 +2592,7 @@ class ModernChipGenius:
         except Exception:
             pass
 
-    # ---------- Сканирование (трёхэтапная привязка диска) ----------
+    # ---------- Сканирование ----------
 
     def scan(self):
         if self.scanning:
@@ -2912,99 +2906,6 @@ class ModernChipGenius:
                 json.dump(self.devices, f, ensure_ascii=False, indent=2, default=str)
         except Exception as e:
             messagebox.showerror("Ошибка сохранения", str(e))
-
-
-def log_file(msg):
-    try:
-        with open(LOG_FILENAME, "a", encoding="utf-8") as f:
-            f.write(time.strftime("[%Y-%m-%d %H:%M:%S] ") + msg + "\n")
-    except Exception:
-        pass
-
-
-def get_usb_info(vid, pid, did=None):
-    """Скорость шины (bcdUSB) и максимальный ток (bMaxPower) через хаб.
-    Поднимаемся по дереву устройств и пробуем открыть интерфейс хаба у
-    каждого предка: у внешних хабов и переходников слова HUB в имени нет.
-    Переопределяет раннюю версию функции — Python возьмёт последнюю."""
-    result = {"speed": None, "max_current": None}
-    if not did:
-        return result
-    cfg = ctypes.windll.cfgmgr32
-    kernel32 = ctypes.windll.kernel32
-    devinst = ctypes.c_ulong(0)
-    if cfg.CM_Locate_DevNodeW(ctypes.byref(devinst), did, 0) != 0:
-        log_file(f"USB-инфо: устройство не найдено в дереве ({did})")
-        return result
-    kernel32.CreateFileW.restype = wintypes.HANDLE
-    hub = None
-    node = devinst
-    for level in range(1, 7):
-        parent = ctypes.c_ulong(0)
-        if cfg.CM_Get_Parent(ctypes.byref(parent), node, 0) != 0:
-            log_file(f"USB-инфо: цепочка предков кончилась на уровне {level}")
-            break
-        buf = ctypes.create_unicode_buffer(512)
-        if cfg.CM_Get_Device_IDW(parent, buf, 512, 0) != 0:
-            break
-        hub_path = ("\\\\?\\" + buf.value.replace("\\", "#").lower()
-                    + "#{" + GUID_DEVINTERFACE_USB_HUB + "}")
-        h = kernel32.CreateFileW(hub_path, GENERIC_READ | GENERIC_WRITE,
-                                 FILE_SHARE_READ | FILE_SHARE_WRITE, None,
-                                 OPEN_EXISTING, 0, None)
-        if h not in (INVALID_HANDLE_VALUE, 0xFFFFFFFFFFFFFFFF):
-            hub = h
-            break
-        node = parent
-    if hub is None:
-        log_file("USB-инфо: интерфейс хаба не открылся ни на одном уровне предков")
-        return result
-    try:
-        def get_desc(portn, wvalue, length):
-            req = ctypes.create_string_buffer(12 + length)
-            ctypes.memmove(req, ctypes.byref(wintypes.DWORD(portn)), 4)
-            setup = bytes([0x80, 0x06, wvalue & 0xFF, (wvalue >> 8) & 0xFF,
-                           0x00, 0x00, length & 0xFF, (length >> 8) & 0xFF])
-            ctypes.memmove(ctypes.byref(req, 4), setup, 8)
-            ret = wintypes.DWORD(0)
-            ok = kernel32.DeviceIoControl(
-                hub, IOCTL_USB_GET_DESCRIPTOR_FROM_NODE_CONNECTION,
-                req, 12 + length, req, 12 + length, ctypes.byref(ret), None)
-            if not ok:
-                return None
-            return req.raw[12:12 + ret.value]
-
-        vid_i, pid_i = int(vid, 16), int(pid, 16)
-        found_port = None
-        dev_desc = None
-        for p in range(1, 33):
-            d = get_desc(p, 0x0100, 18)
-            if d and len(d) >= 12:
-                if (d[8] | (d[9] << 8)) == vid_i and (d[10] | (d[11] << 8)) == pid_i:
-                    found_port = p
-                    dev_desc = d
-                    break
-        if found_port is None:
-            log_file(f"USB-инфо: хаб открыт, но устройство {vid}:{pid} не найдено на портах 1–32")
-            return result
-        cfg_desc = get_desc(found_port, 0x0200, 64)
-        bcd_usb = 0
-        if dev_desc and len(dev_desc) >= 10:
-            bcd_usb = dev_desc[8] | (dev_desc[9] << 8)
-            if bcd_usb >= 0x0320:
-                result["speed"] = "USB 3.2 (SuperSpeed+, до 20 Гбит/с)"
-            elif bcd_usb >= 0x0310:
-                result["speed"] = "USB 3.1 (SuperSpeed+, до 10 Гбит/с)"
-            elif bcd_usb >= 0x0300:
-                result["speed"] = "USB 3.0 (SuperSpeed, до 5 Гбит/с)"
-            else:
-                result["speed"] = "USB 2.0 (High-Speed, до 480 Мбит/с)"
-        if cfg_desc and len(cfg_desc) >= 9:
-            mult = 8 if bcd_usb >= 0x0300 else 2
-            result["max_current"] = cfg_desc[8] * mult
-        return result
-    finally:
-        kernel32.CloseHandle(hub)
 
 
 if __name__ == "__main__":
