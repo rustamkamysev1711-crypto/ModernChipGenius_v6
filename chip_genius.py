@@ -49,66 +49,58 @@ DEFAULT_DATABASE = {
         "05E3": "Genesys Logic, Inc.",
     },
     "controllers": {
-        # --- PHISON ---
-        "0951:1666": "Phison PS2251-07 / PS2251-09 / PS2251-19 (Kingston DT100 G3 / Exodia) | Утилита: Phison MPALL / ST-TOOL / UPTOOL",
-        "0951:1643": "Phison PS2251-61 / PS2251-67 (Kingston DataTraveler G3) | Утилита: Phison MPALL v3.72",
-        "0951:1624": "Phison PS2251-50 / PS2251-61 (Kingston DataTraveler G2) | Утилита: Phison MPALL v3.29 / v3.63",
-        "0951:1689": "Phison PS2251-03 / PS2303 (Kingston DT Ultimate 3.0) | Утилита: Phison MPALL / UPTOOL",
-        "13FE:5500": "Phison PS2251-07 / PS2307 (USB 3.0) | Утилита: Phison MPALL / UPTOOL",
-        "13FE:6300": "Phison PS2251-09 / PS2309 (USB 3.1 Gen1) | Утилита: Phison ST-TOOL / MPALL",
-        "13FE:6500": "Phison PS2251-17 / PS2251-19 (USB 3.2 Gen1) | Утилита: Phison ST-TOOL v3.81+",
-        "13FE:5100": "Phison PS2251-03 / PS2303 (USB 3.0) | Утилита: Phison MPALL v3.72",
-        "13FE:4100": "Phison PS2251-67 (USB 2.0) | Утилита: Phison MPALL v3.63",
-        "13FE:4200": "Phison PS2251-68 (USB 2.0) | Утилита: Phison UPTOOL v2.093",
-        "13FE:3E00": "Phison PS2251-60 / PS2251-61 (USB 2.0) | Утилита: Phison MPALL v3.63",
-        "13FE:3100": "Phison Boot ROM / Test Mode | Утилита: Phison MPALL / ST-TOOL (аварийный режим)",
-        "13FE:3600": "Phison PRAM / ISP Recovery Mode | Утилита: Phison MPALL (Burner + FW)",
-        # --- SILICON MOTION (SMI) ---
-        "090C:1000": "Silicon Motion SM3257EN / SM3267 / SM3268 / SM3271 / SM3281 | Утилита: SMI MPTool (Dyna Mass Storage)",
-        "090C:3000": "Silicon Motion SM3255AA / SM3257ENLT (ISP / Test Mode) | Утилита: SMI MPTool",
-        "090C:3267": "Silicon Motion SM3267AE / SM3267AB (USB 3.0) | Утилита: SMI SM3267 MPTool",
-        "090C:3281": "Silicon Motion SM3281AB / SM3281BB (USB 3.1) | Утилита: SMI SM3281 MPTool",
-        "8564:1000": "Silicon Motion SM3257 / SM3267 / SM3271 (Transcend JetFlash) | Утилита: Transcend Online Recovery / SMI MPTool",
-        "125F:DB8A": "Silicon Motion SM3267 / SM3281 (ADATA UV128 / UV150) | Утилита: ADATA Online Recovery / SMI MPTool",
-        # --- ALCOR MICRO ---
-        "058F:6387": "Alcor Micro AU6989SN / AU6989AN / AU6998SN | Утилита: AlcorMP (Alcor Micro MPTool)",
-        "058F:1234": "Alcor Micro Boot / Test Mode (NAND не обнаружена) | Утилита: AlcorMP",
-        "058F:9380": "Alcor Micro AU6980 / AU6982 / AU6984 | Утилита: AlcorMP v10 / v12",
-        "058F:6366": "Alcor Micro AU6438 / AU6477 (Card Reader) | Утилита: Alcor CardReader MPTool",
-        # --- FIRSTCHIP ---
-        "4857:5050": "FirstChip FC1178BC / FC1179 | Утилита: FirstChip MpTools",
-        "4857:5051": "FirstChip FC1179AB / FC1181 | Утилита: FirstChip MpTools v1.0.5+",
-        "048D:1234": "FirstChip FC1178 / ITE IT1176 (OEM) | Утилита: FirstChip MpTools / ITE MPTool",
-        # --- INNOSTOR ---
-        "1F75:0902": "Innostor IS902 / IS902E (USB 3.0) | Утилита: Innostor IS902 MPTool",
-        "1F75:0903": "Innostor IS903 (USB 3.0) | Утилита: Innostor IS903 MPTool",
-        "1F75:0916": "Innostor IS916EN / IS9162 (USB 3.0) | Утилита: Innostor IS916 MPTool",
-        "1F75:0917": "Innostor IS917 (USB 3.0) | Утилита: Innostor IS917 MPTool",
-        "1F75:0918": "Innostor IS918 (USB 3.1) | Утилита: Innostor IS918 MPTool",
-        # --- CHIPSBANK ---
-        "1E3D:198A": "Chipsbank CBM2098 / CBM2099 | Утилита: Chipsbank APTool / UMPTool",
-        "1E3D:2099": "Chipsbank CBM2099E / CBM2099S | Утилита: Chipsbank UMPTool v7200",
-        "1E3D:2199": "Chipsbank CBM2199 / CBM2199E | Утилита: Chipsbank UMPTool v7200+",
-        # --- ITE / SKYMEDI / USBEST / SANDISK ---
-        "048D:1167": "ITE IT1167B | Утилита: ITE U1167 MPTool",
-        "048D:1176": "ITE IT1176 | Утилита: ITE IT1176 MPTool",
-        "1516:1628": "Skymedi SK6211 / SK6215 / SK6221 | Утилита: Skymedi PDT",
-        "1307:0165": "USBest UT165 / ITE IT1165 | Утилита: USBest UT165 MPTool",
-        "0781:5567": "SanDisk Proprietary Controller (Cruzer Blade) | Публичных MPTool нет",
-        "0781:5581": "SanDisk USB 3.0 Controller (SanDisk Ultra) | Публичных MPTool нет",
-        "0781:5583": "SanDisk Ultra Fit Controller | Публичных MPTool нет",
-        "0781:5591": "SanDisk Ultra Flair Controller | Публичных MPTool нет",
-        # --- МОСТЫ NVMe/SATA И КАРДРИДЕРЫ ---
-        "04E8:61F5": "Samsung Portable SSD T5 / T7 Bridge | Утилита: Samsung Magician",
-        "0BDA:9210": "Realtek RTL9210 / RTL9210B (USB 3.2 to NVMe/SATA Bridge) | Утилита: Realtek UTHSB_MPtool",
-        "0BDA:9220": "Realtek RTL9220DP (USB 3.2 Gen2x2 NVMe/SATA Bridge) | Утилита: Realtek UTHSB_MPtool",
-        "152D:0578": "JMicron JMS578 (USB 3.0 to SATA Bridge) | Утилита: JMicron JMS578 FW Tool",
-        "152D:0583": "JMicron JMS583 (USB 3.1 Gen2 to NVMe Bridge) | Утилита: JMicron JMS583 FW Tool",
-        "174C:55AA": "ASMedia ASM1153E / ASM1053E (USB 3.0 to SATA Bridge) | Утилита: ASMedia MPTool",
-        "174C:2362": "ASMedia ASM2362 (USB 3.1 Gen2 to NVMe Bridge) | Утилита: ASMedia ASM2362 FW Tool",
-        "174C:2364": "ASMedia ASM2364 (USB 3.2 Gen2x2 20Gbps Bridge) | Утилита: ASMedia ASM2364 FW Tool",
-        "05E3:0749": "Genesys Logic GL3224 (USB 3.0 Card Reader) | Утилита: Genesys FW Tool",
-        "05E3:0751": "Genesys Logic GL3232 (USB 3.1 Card Reader) | Утилита: Genesys FW Tool",
+        "0951:1666": "Phison PS2251-07 / PS2251-09 / PS2251-19 (Kingston DT100 G3 / Exodia) | MPTool: Phison MPALL / ST-TOOL",
+        "0951:1643": "Phison PS2251-61 / PS2251-67 (Kingston DataTraveler G3) | MPTool: Phison MPALL v3.72",
+        "0951:1624": "Phison PS2251-50 / PS2251-61 (Kingston DataTraveler G2) | MPTool: Phison MPALL v3.63",
+        "0951:1689": "Phison PS2251-03 / PS2303 (Kingston DT Ultimate 3.0) | MPTool: Phison MPALL / UPTOOL",
+        "13FE:5500": "Phison PS2251-07 / PS2307 (USB 3.0) | MPTool: Phison MPALL / UPTOOL",
+        "13FE:6300": "Phison PS2251-09 / PS2309 (USB 3.1 Gen1) | MPTool: Phison ST-TOOL / MPALL",
+        "13FE:6500": "Phison PS2251-17 / PS2251-19 (USB 3.2 Gen1) | MPTool: Phison ST-TOOL v3.81+",
+        "13FE:5100": "Phison PS2251-03 / PS2303 (USB 3.0) | MPTool: Phison MPALL v3.72",
+        "13FE:4100": "Phison PS2251-67 (USB 2.0) | MPTool: Phison MPALL v3.63",
+        "13FE:4200": "Phison PS2251-68 (USB 2.0) | MPTool: Phison UPTOOL v2.093",
+        "13FE:3E00": "Phison PS2251-60 / PS2251-61 (USB 2.0) | MPTool: Phison MPALL v3.63",
+        "13FE:3100": "Phison Boot ROM / Test Mode | MPTool: Phison MPALL / ST-TOOL",
+        "13FE:3600": "Phison PRAM / ISP Recovery Mode | MPTool: Phison MPALL",
+        "090C:1000": "Silicon Motion SM3257EN / SM3267 / SM3268 / SM3271 / SM3281 | MPTool: SMI MPTool",
+        "090C:3000": "Silicon Motion SM3255AA / SM3257ENLT (ISP / Test Mode) | MPTool: SMI MPTool",
+        "090C:3267": "Silicon Motion SM3267AE / SM3267AB (USB 3.0) | MPTool: SMI SM3267 MPTool",
+        "090C:3281": "Silicon Motion SM3281AB / SM3281BB (USB 3.1) | MPTool: SMI SM3281 MPTool",
+        "8564:1000": "Silicon Motion SM3257 / SM3267 / SM3271 (Transcend) | MPTool: Transcend Online Recovery / SMI MPTool",
+        "125F:DB8A": "Silicon Motion SM3267 / SM3281 (ADATA) | MPTool: ADATA Online Recovery / SMI MPTool",
+        "058F:6387": "Alcor Micro AU6989SN / AU6989AN / AU6998SN | MPTool: AlcorMP",
+        "058F:1234": "Alcor Micro Boot / Test Mode (NAND не найдена) | MPTool: AlcorMP",
+        "058F:9380": "Alcor Micro AU6980 / AU6982 / AU6984 | MPTool: AlcorMP v10 / v12",
+        "058F:6366": "Alcor Micro AU6438 / AU6477 (Card Reader) | MPTool: Alcor CardReader MPTool",
+        "4857:5050": "FirstChip FC1178BC / FC1179 | MPTool: FirstChip MpTools",
+        "4857:5051": "FirstChip FC1179AB / FC1181 | MPTool: FirstChip MpTools v1.0.5+",
+        "048D:1234": "FirstChip FC1178 / ITE IT1176 (OEM) | MPTool: FirstChip MpTools / ITE MPTool",
+        "1F75:0902": "Innostor IS902 / IS902E (USB 3.0) | MPTool: Innostor IS902 MPTool",
+        "1F75:0903": "Innostor IS903 (USB 3.0) | MPTool: Innostor IS903 MPTool",
+        "1F75:0916": "Innostor IS916EN / IS9162 (USB 3.0) | MPTool: Innostor IS916 MPTool",
+        "1F75:0917": "Innostor IS917 (USB 3.0) | MPTool: Innostor IS917 MPTool",
+        "1F75:0918": "Innostor IS918 (USB 3.1) | MPTool: Innostor IS918 MPTool",
+        "1E3D:198A": "Chipsbank CBM2098 / CBM2099 | MPTool: Chipsbank APTool / UMPTool",
+        "1E3D:2099": "Chipsbank CBM2099E / CBM2099S | MPTool: Chipsbank UMPTool v7200",
+        "1E3D:2199": "Chipsbank CBM2199 / CBM2199E | MPTool: Chipsbank UMPTool v7200+",
+        "048D:1167": "ITE IT1167B | MPTool: ITE U1167 MPTool",
+        "048D:1176": "ITE IT1176 | MPTool: ITE IT1176 MPTool",
+        "1516:1628": "Skymedi SK6211 / SK6215 / SK6221 | MPTool: Skymedi PDT",
+        "1307:0165": "USBest UT165 / ITE IT1165 | MPTool: USBest UT165 MPTool",
+        "0781:5567": "SanDisk Proprietary Controller (Cruzer Blade)",
+        "0781:5581": "SanDisk USB 3.0 Controller (SanDisk Ultra)",
+        "0781:5583": "SanDisk Ultra Fit Controller",
+        "0781:5591": "SanDisk Ultra Flair Controller",
+        "04E8:61F5": "Samsung Portable SSD T5 / T7 Bridge | Samsung Magician",
+        "0BDA:9210": "Realtek RTL9210 / RTL9210B (USB 3.2 to NVMe/SATA Bridge) | Realtek UTHSB_MPtool",
+        "0BDA:9220": "Realtek RTL9220DP (USB 3.2 Gen2x2 NVMe/SATA Bridge) | Realtek UTHSB_MPtool",
+        "152D:0578": "JMicron JMS578 (USB 3.0 to SATA Bridge) | JMicron JMS578 FW Tool",
+        "152D:0583": "JMicron JMS583 (USB 3.1 Gen2 to NVMe Bridge) | JMicron JMS583 FW Tool",
+        "174C:55AA": "ASMedia ASM1153E / ASM1053E (USB 3.0 to SATA Bridge) | ASMedia MPTool",
+        "174C:2362": "ASMedia ASM2362 (USB 3.1 Gen2 to NVMe Bridge) | ASMedia ASM2362 FW Tool",
+        "174C:2364": "ASMedia ASM2364 (USB 3.2 Gen2x2 20Gbps Bridge) | ASMedia ASM2364 FW Tool",
+        "05E3:0749": "Genesys Logic GL3224 (USB 3.0 Card Reader) | Genesys FW Tool",
+        "05E3:0751": "Genesys Logic GL3232 (USB 3.1 Card Reader) | Genesys FW Tool",
     },
     "nand_vendors": {
         "98": "Kioxia (Toshiba Memory)",
@@ -198,3 +190,25 @@ def send_raw_cdb(handle, cdb_bytes, transfer_len=512, timeout=5):
     sptwb.spt.DataTransferLength = transfer_len
     sptwb.spt.TimeOutValue = timeout
     sptwb.spt.DataBuffer = ctypes.addressof(data_buffer)
+    sptwb.spt.SenseInfoOffset = (
+        SCSI_PASS_THROUGH_DIRECT_WITH_BUFFER.ucSenseBuf.offset
+    )
+
+    for i, b in enumerate(cdb_bytes[:16]):
+        sptwb.spt.Cdb[i] = b
+
+    bytes_returned = wintypes.DWORD(0)
+    status = kernel32.DeviceIoControl(
+        handle,
+        IOCTL_SCSI_PASS_THROUGH_DIRECT,
+        ctypes.byref(sptwb),
+        ctypes.sizeof(sptwb),
+        ctypes.byref(sptwb),
+        ctypes.sizeof(sptwb),
+        ctypes.byref(bytes_returned),
+        None,
+    )
+
+    if not status or sptwb.spt.ScsiStatus != 0:
+        return None
+    return data_buffer.raw
