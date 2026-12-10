@@ -39,6 +39,8 @@ REMOTE_DB_URL = (
     "ModernChipGenius_v6/main/controllers.json"
 )
 UPDATE_INTERVAL_DAYS = 7
+APP_VERSION = "8.8"
+PATCH_FORMAT = 1
 
 
 def log_file(msg):
@@ -789,6 +791,7 @@ def detect_family_by_inquiry(inq):
 
 RAW_PATH_PREFIX = "\\\\.\\"
 
+
 GENERIC_READ = 0x80000000
 GENERIC_WRITE = 0x40000000
 FILE_SHARE_READ = 0x00000001
@@ -862,6 +865,86 @@ def _make_guid(s):
     return g
 
 
+# ---------- Подсказки к кнопкам ----------
+
+class ToolTip:
+    def __init__(self, widget, text):
+        self.widget = widget
+        self.text = text
+        self.tip = None
+        widget.bind("<Enter>", self._show)
+        widget.bind("<Leave>", self._hide)
+
+    def _show(self, event=None):
+        if self.tip:
+            return
+        x = self.widget.winfo_rootx() + 8
+        y = self.widget.winfo_rooty() + self.widget.winfo_height() + 4
+        self.tip = tw = tk.Toplevel(self.widget)
+        tw.wm_overrideredirect(True)
+        tw.attributes("-topmost", True)
+        tw.wm_geometry(f"+{x}+{y}")
+        lbl = tk.Label(tw, text=self.text, justify=tk.LEFT, bg="#ffffe0",
+                       relief="solid", borderwidth=1, font=("Segoe UI", 8),
+                       wraplength=340)
+        lbl.pack(ipadx=4, ipady=2)
+
+    def _hide(self, event=None):
+        if self.tip:
+            self.tip.destroy()
+            self.tip = None
+
+
+TOOLTIPS = {
+    "Сканировать": "Пересканирует USB: находит устройства, привязывает к ним диски. Полные данные "
+                   "(контроллер, Flash ID, скорость) приходят в фоне через несколько секунд.",
+    "Копировать отчёт": "Копирует отчёт в буфер обмена И предлагает сохранить его в файл .txt — "
+                        "папку выберете в диалоге.",
+    "Сохранить JSON": "Сохраняет все данные сканирования в файл .json (папку выберете в диалоге), "
+                      "после сохранения покажет путь.",
+    "Тест поверхности": "Читает весь диск от начала до конца. Данные НЕ трогает. Показывает "
+                        "реальную читаемую ёмкость и начало сбойной зоны.",
+    "Тест записи": "ПЕРЕЗАПИСЫВАЕТ 128 МБ нулями (начало + середина). Показывает реальную скорость "
+                   "записи. Не запускать, если данные нужны.",
+    "Реанимация": "Пересбрасывает USB-порт без выдёргивания, «раскачивает» контроллер командами "
+                  "INQUIRY и опрашивает вендорные команды — вытащить модель контроллера и Flash ID. "
+                  "Помогает, когда флешка отваливается или видна криво. Данные НЕ удаляет.",
+    "Низкоуровн. формат": "FORMAT UNIT + запись нулей по всему объёму. ВСЕ ДАННЫЕ УНИЧТОЖАЮТСЯ. "
+                          "Чинит фантомную разметку и готовит флешку к MP-утилите.",
+    "Восстановить том": "diskpart: чистит таблицу разделов, создаёт раздел, быстрый формат exFAT, "
+                        "назначает букву. ДАННЫЕ НЕЛЬЗЯ вернуть после clean — сначала спасение файлов.",
+    "Починить загрузочник": "Восстанавливает загрузчик БЕЗ потери данных: если MBR цел — чинит "
+                            "загрузочник тома из его копии (база+6 / база+12); если MBR стёрт — "
+                            "ищет живой загрузочник (LBA 2048 и др.) и пересоздаёт MBR. Бэкап перед "
+                            "любой записью — в boot_backup_*.bin.",
+    "Вернуть из бэкапа": "Откатывает секторы 0–15 к состоянию ДО последней починки (из "
+                         "boot_backup_*.bin). Если после починки стало хуже — это отмена.",
+    "Спасение файлов": "Вытаскивает фото, PDF, архивы и mp3 прямо с чипа по сигнатурам — работает "
+                       "даже при мёртвой файловой системе. Имена будут вида jpg_0007.jpg. Сохраняйте "
+                       "НА ДРУГОЙ диск.",
+    "Стоп": "Прерывает текущую операцию: тесты, спасение, захват, формат. Захват команд после "
+            "«Стоп» предложит сохранить найденное.",
+    "Запомнить устройство": "Сохраняет контроллер, Flash ID и данные флешки в базу (usb_ids.json) — "
+                            "при следующем подключении подставятся автоматически.",
+    "Забыть устройство": "Удаляет сохранённую запись о флешке из базы.",
+    "История устройства": "Показывает все снимки флешки: что менялось по контроллеру, объёму и "
+                          "скорости между операциями.",
+    "Маркировка чипов": "Инструкция, как вскрыть флешку и по маркировке чипов определить контроллер "
+                        "и память — когда данные с USB не читаются.",
+    "Захват команд": "Записывает вендорные команды, которые MP-утилита шлёт флешке (нужен USBPcap). "
+                     "Потом эти команды программа сможет слать сама.",
+    "Открыть прошивку": "Открывает браузер на странице с MP-утилитами для вашей семьи контроллера.",
+    "Диагн. отчёт": "Сохраняет ВСЁ в diagnostic_report.txt рядом с программой: отчёты по устройствам, "
+                    "диагноз тома и журнал. Файл можно прислать для разбора.",
+    "Обновить базу": "Скачивает свежие базы VID/PID и контроллеров из интернета.",
+    "Выгрузить досье": "Собирает версию, отчёты по устройствам, диагнозы томов, журнал и сводку "
+                       "базы в один JSON — пришлите его для подготовки точного патча.",
+    "Загрузить обновление": "Открывает файл патча (JSON): базы обновляются сразу, правки кода "
+                            "применяются к chip_genius.py с автоматическим бэкапом и проверкой "
+                            "синтаксиса. Если правка не подходит — она пропускается, исходник не ломается.",
+}
+
+
 def is_admin():
     try:
         return bool(ctypes.windll.shell32.IsUserAnAdmin())
@@ -870,7 +953,7 @@ def is_admin():
 
 
 def fetch_url_text(url, timeout=15):
-    req = urllib.request.Request(url, headers={"User-Agent": "ModernChipGenius/8.7"})
+    req = urllib.request.Request(url, headers={"User-Agent": f"ModernChipGenius/{APP_VERSION}"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.read().decode("utf-8", errors="replace")
 
@@ -1412,7 +1495,7 @@ def surface_scan(handle, cancel_event=None, progress_cb=None, log_cb=None):
 
 # ---------- Замер скорости чтения ----------
 
-def benchmark_read(handle, block_size=512, blocks=16384):
+def benchmark_read(handle, block_size=512, blocks=2048):
     total = get_disk_size(handle)
     if not total:
         return None
@@ -1608,7 +1691,38 @@ def recover_volume(disk_index, log_cb, cancel_event=None, progress_cb=None):
     return steps
 
 
-# ---------- Починка загрузочного сектора (БЕЗ потери данных, с учётом MBR) ----------
+# ---------- Восстановление загрузчика (БЕЗ потери данных, с учётом MBR) ----------
+
+VBR_CANDIDATE_LBAS = [2048, 8192, 4096, 63, 128, 1, 16, 32, 256, 1024]
+
+
+def vbr_kind(sector):
+    """Определяет тип файловой системы по загрузочному сектору тома."""
+    if not sector or sector[510:512] != b"\x55\xAA":
+        return None
+    if sector[82:88] == b"FAT32  ":
+        return "FAT32"
+    if sector[54:58] == b"FAT16":
+        return "FAT16"
+    if sector[3:8] == b"EXFAT":
+        return "exFAT"
+    return None
+
+
+def build_mbr(base, total_sectors, ptype):
+    """Готовый MBR с одним разделом: от LBA base до конца диска."""
+    mbr = bytearray(512)
+    entry = bytearray(16)
+    entry[0] = 0x80                      # активный
+    entry[1:4] = b"\xFE\xFF\xFF"         # CHS-начало (допустимая заглушка)
+    entry[4] = ptype                     # 0x0C FAT32 LBA / 0x07 exFAT-NTFS
+    entry[5:8] = b"\xFE\xFF\xFF"         # CHS-конец
+    entry[8:12] = base.to_bytes(4, "little")
+    entry[12:16] = (total_sectors - base).to_bytes(4, "little")
+    mbr[446:462] = entry
+    mbr[510:512] = b"\x55\xAA"
+    return bytes(mbr)
+
 
 def write_sector(handle, lba, data):
     cdb = [0x2A, 0x00,
@@ -1619,9 +1733,11 @@ def write_sector(handle, lba, data):
 
 
 def fix_fat_boot_sector(drive_path, log_cb):
-    """Восстановление загрузчика БЕЗ удаления данных. Учитывает MBR:
-    оперирует загрузочным сектором тома (начало раздела), а не сектором 0.
-    FAT32-метка проверяется на смещении 82, FAT16 — 54, exFAT — 3."""
+    """Восстановление загрузчика БЕЗ удаления данных.
+    1) MBR жив — чинит загрузочник тома из его резервной копии (база+6 / база+12).
+    2) MBR стёрт — ищет живой загрузочник тома на типовых LBA (2048 и др.)
+       и пересоздаёт MBR так, чтобы раздел указывал на него.
+    Файлы на чипе не трогаются."""
     steps = []
     if not is_admin():
         return [("Права", "нужен Администратор")]
@@ -1632,7 +1748,8 @@ def fix_fat_boot_sector(drive_path, log_cb):
         bs = read_sector(handle, 0)
         if not bs:
             return [("Чтение", "сектор 0 не читается")]
-        backup_path = os.path.join(get_app_dir(), "boot_backup.bin")
+        backup_path = os.path.join(get_app_dir(),
+                                   time.strftime("boot_backup_%Y%m%d_%H%M%S.bin"))
         with open(backup_path, "wb") as f:
             for i in range(16):
                 s = read_sector(handle, i * 512)
@@ -1640,8 +1757,12 @@ def fix_fat_boot_sector(drive_path, log_cb):
         steps.append(("Бэкап", f"первые 16 секторов → {backup_path}"))
         log_cb(f"Починка: бэкап сохранён в {backup_path}")
 
+        total = get_disk_size(handle)
+        total_sectors = (total // 512) if total else 0
+
+        # --- случай 1: MBR жив — починка загрузочника тома ---
+        mbr_alive = False
         base = 0
-        layout = "суперфлоппи (без MBR)"
         if bs[510:512] == b"\x55\xAA":
             parts = []
             for i in range(4):
@@ -1654,57 +1775,89 @@ def fix_fat_boot_sector(drive_path, log_cb):
                         parts.append((ptype, lba, size))
             if parts:
                 base = parts[0][1]
-                layout = f"MBR, раздел начинается с LBA {base}"
-        steps.append(("Структура", layout))
-        log_cb(f"Починка: {layout}")
+                mbr_alive = True
+                steps.append(("Структура", f"MBR, раздел начинается с LBA {base}"))
+                log_cb(f"Починка: MBR жив, раздел с LBA {base}")
 
-        vbr = read_sector(handle, base * 512)
-        if not vbr:
-            return steps + [("Чтение", "загрузочный сектор тома не читается")]
-        ok_fat32 = vbr[510:512] == b"\x55\xAA" and vbr[82:88] == b"FAT32  "
-        ok_fat16 = vbr[510:512] == b"\x55\xAA" and vbr[54:58] == b"FAT16"
-        ok_exfat = vbr[3:8] == b"EXFAT"
-        if ok_fat32 or ok_fat16 or ok_exfat:
-            steps.append(("Диагноз", "загрузочный сектор тома цел — повреждены FAT/каталог; "
-                                     "файлы на месте, используйте «Спасение файлов»"))
-            log_cb("Починка: загрузочный сектор тома корректен, сам он не виноват")
+        if mbr_alive:
+            vbr = read_sector(handle, base * 512)
+            if not vbr:
+                return steps + [("Чтение", "загрузочный сектор тома не читается")]
+            if vbr_kind(vbr):
+                steps.append(("Диагноз", "загрузочный сектор тома цел — повреждены FAT/каталог; "
+                                         "файлы на месте, используйте «Спасение файлов»"))
+                log_cb("Починка: загрузочный сектор тома корректен")
+                return steps
+            copy = None
+            label = None
+            cand = read_sector(handle, (base + 6) * 512)
+            if vbr_kind(cand) == "FAT32":
+                copy, label = cand, "FAT32 (база+6)"
+            if not copy:
+                cand = read_sector(handle, (base + 12) * 512)
+                if vbr_kind(cand) == "exFAT":
+                    copy, label = cand, "exFAT (база+12)"
+            if copy:
+                if write_sector(handle, base * 512, copy):
+                    steps.append(("Починка", f"сектор {base} перезаписан копией {label} — "
+                                             "переподключите флешку и проверьте в проводнике"))
+                    log_cb(f"Починка: копия ({label}) записана в сектор {base}")
+                else:
+                    steps.append(("Починка", "запись отклонена контроллером — «Реанимация», потом повтор"))
+            else:
+                steps.append(("Починка", "резервной копии не найдено — «Спасение файлов»"))
             return steps
 
-        copy = None
-        label = None
-        cand = read_sector(handle, (base + 6) * 512)
-        if cand and cand[510:512] == b"\x55\xAA" and cand[82:88] == b"FAT32  ":
-            copy, label = cand, "FAT32 (база+6)"
-        if not copy:
-            cand = read_sector(handle, (base + 12) * 512)
-            if cand and cand[510:512] == b"\x55\xAA" and cand[3:8] == b"EXFAT":
-                copy, label = cand, "exFAT (база+12)"
-        if copy:
-            if write_sector(handle, base * 512, copy):
-                steps.append(("Починка", f"сектор {base} перезаписан копией {label} — "
+        # --- случай 2: MBR стёрт — ищем живой загрузочник тома на типовых LBA ---
+        k0 = vbr_kind(bs)
+        if k0:
+            steps.append(("Диагноз", f"загрузочный сектор цел ({k0}, superfloppy без MBR) — "
+                                     "повреждены FAT/каталог; используйте «Спасение файлов»"))
+            return steps
+        found = None
+        for lba in VBR_CANDIDATE_LBAS:
+            if total_sectors and lba >= total_sectors:
+                continue
+            kind = vbr_kind(read_sector(handle, lba * 512))
+            if kind:
+                found = (lba, kind)
+                break
+        if found:
+            lba, kind = found
+            ptype = 0x0C if kind in ("FAT32", "FAT16") else 0x07
+            if write_sector(handle, 0, build_mbr(lba, total_sectors, ptype)):
+                ret = wintypes.DWORD(0)
+                ctypes.windll.kernel32.DeviceIoControl(
+                    handle, IOCTL_DISK_UPDATE_PROPERTIES, None, 0, None, 0,
+                    ctypes.byref(ret), None)
+                steps.append(("Починка", f"MBR восстановлен: раздел с LBA {lba} "
+                                         f"(найден живой загрузочник {kind}) — "
                                          "переподключите флешку и проверьте в проводнике"))
-                log_cb(f"Починка: копия ({label}) записана в сектор {base}")
+                log_cb(f"Починка: MBR пересоздан, раздел указывает на LBA {lba} ({kind})")
             else:
-                steps.append(("Починка", "запись отклонена контроллером — «Реанимация», потом повтор"))
-                log_cb("Починка: WRITE отклонён")
-        else:
-            steps.append(("Починка", "резервной копии не найдено — «Спасение файлов» "
-                                     "(файлы можно вытащить с чипа)"))
-            log_cb("Починка: резервной копии не найдено")
+                steps.append(("Починка", "запись MBR отклонена контроллером — "
+                                         "«Реанимация», потом повтор"))
+            return steps
+        steps.append(("Починка", "ни MBR, ни загрузочника на типовых LBA не найдено — "
+                                 "используйте «Спасение файлов»"))
         return steps
     finally:
         ctypes.windll.kernel32.CloseHandle(handle)
 
 
 def restore_boot_backup(drive_path, log_cb):
-    """Отмена починки: возвращает секторы 0–15 из boot_backup.bin.
+    """Отмена починки: возвращает секторы 0–15 из последнего boot_backup_*.bin.
     Спасает, если после «Починки загрузочника» флешка сломалась."""
     steps = []
     if not is_admin():
         return [("Права", "нужен Администратор")]
-    path = os.path.join(get_app_dir(), "boot_backup.bin")
-    if not os.path.exists(path):
-        return [("Бэкап", f"файл {path} не найден")]
+    cands = sorted(
+        (f for f in os.listdir(get_app_dir())
+         if f.startswith("boot_backup_") and f.endswith(".bin")),
+        reverse=True)
+    if not cands:
+        return [("Бэкап", "файлов boot_backup_*.bin не найдено")]
+    path = os.path.join(get_app_dir(), cands[0])
     with open(path, "rb") as f:
         data = f.read()
     if len(data) < 512:
@@ -1718,9 +1871,9 @@ def restore_boot_backup(drive_path, log_cb):
         for i in range(n):
             if write_sector(handle, i * 512, data[i * 512:(i + 1) * 512]):
                 ok += 1
-        steps.append(("Восстановление", f"записано {ok}/{n} секторов из бэкапа — "
+        steps.append(("Восстановление", f"записано {ok}/{n} секторов из {cands[0]} — "
                                         "переподключите флешку и проверьте"))
-        log_cb(f"Возврат из бэкапа: записано {ok}/{n} секторов")
+        log_cb(f"Возврат из бэкапа: записано {ok}/{n} секторов из {cands[0]}")
         return steps
     finally:
         ctypes.windll.kernel32.CloseHandle(handle)
@@ -1729,8 +1882,8 @@ def restore_boot_backup(drive_path, log_cb):
 # ---------- Диагноз тома ----------
 
 def diagnose_volume(drive_path):
-    """Диагноз: MBR цел? загрузочник тома цел? какая FS?
-    Говорит, какая кнопка нужна: починка загрузочника или спасение файлов."""
+    """Диагноз: MBR цел? загрузочник тома цел? уцелели ли данные?
+    Подсказывает нужную кнопку без риска для данных."""
     info = {"mbr": "не читается", "fs": None, "verdict": None}
     if not is_admin():
         return {"error": "нужен Администратор"}
@@ -1739,48 +1892,53 @@ def diagnose_volume(drive_path):
         info["mbr"] = f"нет доступа (Код {err})"
         return info
     try:
+        total = get_disk_size(handle)
         s0 = read_sector(handle, 0)
         if not s0:
             return info
-        if s0[510:512] != b"\x55\xAA":
-            info["mbr"] = "сигнатуры MBR нет — таблица разделов пуста"
-            info["verdict"] = ("раздела нет: быстрый путь — «Восстановить том» (ПОТЕРЯ данных), "
-                               "путь с сохранением — «Спасение файлов»")
+        if s0[510:512] == b"\x55\xAA":
+            for i in range(4):
+                e = s0[446 + i * 16:446 + (i + 1) * 16]
+                t = e[4]
+                if t:
+                    lba = int.from_bytes(e[8:12], "little")
+                    size = int.from_bytes(e[12:16], "little")
+                    if lba and size:
+                        info["mbr"] = f"MBR есть, раздел тип 0x{t:02X} с LBA {lba}"
+                        vbr = read_sector(handle, lba * 512)
+                        if not vbr:
+                            info["verdict"] = "загрузочный сектор тома не читается — «Починить загрузочник»"
+                            return info
+                        kind = vbr_kind(vbr)
+                        if kind:
+                            info["fs"] = kind
+                            info["verdict"] = (f"загрузочник {kind} цел; если проводник не открывает том — "
+                                               "повреждена FAT/каталог, данные вытащит «Спасение файлов»")
+                        else:
+                            info["verdict"] = "загрузочный сектор тома повреждён — «Починить загрузочник» (данные не трогает)"
+                        return info
+            info["verdict"] = "MBR есть, но живых записей разделов нет — «Починить загрузочник» пересоздаст разметку"
             return info
-        base = None
-        ptype = None
-        for i in range(4):
-            e = s0[446 + i * 16:446 + (i + 1) * 16]
-            t = e[4]
-            if t:
-                lba = int.from_bytes(e[8:12], "little")
-                size = int.from_bytes(e[12:16], "little")
-                if lba and size:
-                    base, ptype = lba, t
-                    info["mbr"] = f"MBR есть, раздел тип 0x{t:02X} с LBA {lba}"
-                    break
-        if base is None:
-            info["verdict"] = "MBR есть, но живых записей разделов нет — «Восстановить том» (потеря данных)"
-            return info
-        vbr = read_sector(handle, base * 512)
-        if not vbr:
-            info["verdict"] = "загрузочный сектор тома не читается — «Починить загрузочник»"
-            return info
-        if vbr[510:512] != b"\x55\xAA":
-            info["verdict"] = ("загрузочный сектор тома повреждён (сигнатуры 55AA нет) — "
-                               "«Починить загрузочник» (данные не трогает)")
-            return info
-        if vbr[82:88] == b"FAT32  ":
-            info["fs"] = "FAT32"
-        elif vbr[54:58] == b"FAT16":
-            info["fs"] = "FAT16"
-        elif vbr[3:8] == b"EXFAT":
-            info["fs"] = "exFAT"
+        info["mbr"] = "сигнатуры MBR нет — таблица разделов пуста"
+        for lba in VBR_CANDIDATE_LBAS:
+            kind = vbr_kind(read_sector(handle, lba * 512))
+            if kind:
+                info["verdict"] = (f"MBR стёрт, но загрузочник {kind} жив на LBA {lba} — "
+                                   "«Починить загрузочник» вернёт том БЕЗ потери данных")
+                return info
+        zeros = 0
+        for pct in (5, 50, 95):
+            off = int((total or 0) * pct / 100)
+            off -= off % 512
+            d = read_sector(handle, off)
+            if d is not None and all(b in (0x00, 0xFF) for b in d):
+                zeros += 1
+        if zeros >= 2:
+            info["verdict"] = ("диск залит нулями (низкоуровневый формат прошёл) — данных нет; "
+                               "«Восстановить том» вернёт флешку в строй, но не файлы")
         else:
-            info["verdict"] = "сигнатура есть, но FS не опознана — повреждён загрузочник: «Починить загрузочник»"
-            return info
-        info["verdict"] = (f"загрузочник {info['fs']} цел; если проводник не открывает том — "
-                           "повреждена FAT/каталог, данные вытащит «Спасение файлов»")
+            info["verdict"] = ("ни MBR, ни загрузочника не найдено, но на диске есть данные — "
+                               "«Спасение файлов» вытащит их с чипа")
         return info
     finally:
         ctypes.windll.kernel32.CloseHandle(handle)
@@ -2035,6 +2193,87 @@ def query_lowlevel(drive_path, vid, nand_db, claimed_gb=None):
 
         try:
             r1, r2 = benchmark_read(handle)
+            res["speed"] = (f"чтение: {r1:.1f} МБ/
+def query_lowlevel(drive_path, vid, nand_db, claimed_gb=None):
+    if not drive_path:
+        return {"error": "Диск не привязан."}
+    if not is_admin():
+        return {"error": "Запустите программу от имени Администратора для чтения Flash ID и памяти NAND."}
+    handle, err = open_device(drive_path)
+    if handle is None:
+        return {"error": f"Нет доступа к {drive_path} (Код: {err})."}
+    try:
+        inq = send_raw_cdb(handle, [0x12, 0x00, 0x00, 0x00, 96, 0x00], 96)
+        if not inq:
+            return {"error": "Устройство не ответило на SCSI INQUIRY."}
+        v_id = inq[8:16].decode("ascii", errors="replace").strip()
+        p_id = inq[16:32].decode("ascii", errors="replace").strip()
+        p_rev = inq[32:36].decode("ascii", errors="replace").strip()
+        vs_bytes = inq[36:56]
+        fam_marker = detect_family_by_inquiry(inq)
+        res = {
+            "scsi_vendor": v_id, "scsi_product": p_id, "scsi_rev": p_rev,
+            "vs_ascii": "".join(chr(b) if 32 <= b <= 126 else "." for b in vs_bytes),
+            "chip": None, "flash": None, "fw": None, "dump": None,
+            "probe": None, "capacity": None, "real_gb": None,
+            "speed": None, "partitions": None,
+            "inq_family": fam_marker,
+        }
+
+        def fam_rank(cmd_name):
+            for fam, prefix in (("Phison", "Phison"), ("Silicon Motion (SMI)", "SMI"),
+                                ("Alcor Micro", "Alcor"), ("Chipsbank", "Chipsbank"),
+                                ("Innostor", "Innostor"), ("USBest", "USBest"),
+                                ("Skymedi", "Skymedi"),
+                                ("FirstChip / Yisheng", "FirstChip")):
+                if fam_marker == fam and cmd_name.startswith(prefix):
+                    return 0
+            return 1
+
+        order = list(VENDOR_CDB_POOL)
+        order.sort(key=lambda x: fam_rank(x[0]))
+        if vid in ("13FE", "0951", "05DC"):
+            order.sort(key=lambda x: 0 if x[0].startswith("Phison") else 1)
+        elif vid == "090C":
+            order.sort(key=lambda x: 0 if x[0].startswith("SMI") else 1)
+        elif vid == "058F":
+            order.sort(key=lambda x: 0 if x[0].startswith("Alcor") else 1)
+        elif vid in ("1E3D", "1287"):
+            order.sort(key=lambda x: 0 if x[0].startswith("Chipsbank") else 1)
+        elif vid == "1F75":
+            order.sort(key=lambda x: 0 if x[0].startswith("Innostor") else 1)
+        elif vid == "1307":
+            order.sort(key=lambda x: 0 if x[0].startswith("USBest") else 1)
+        elif vid == "0D49":
+            order.sort(key=lambda x: 0 if x[0].startswith("Skymedi") else 1)
+        elif vid == "346D":
+            order.sort(key=lambda x: 0 if x[0].startswith(("FirstChip", "Захват")) else 1)
+        order.sort(key=lambda x: 0 if x[0].startswith("Захват") else 1)
+
+        best_score = 0
+        for name, cdb, offsets in order:
+            raw = send_raw_cdb(handle, cdb, 512, timeout=10, retries=3)
+            if not raw:
+                continue
+            sc, chip, flash, _ = score_response(raw, nand_db, offsets)
+            if sc <= best_score:
+                continue
+            best_score = sc
+            res["dump"] = " ".join(f"{b:02X}" for b in raw[:64])
+            res["probe"] = f"ответ получен на команду «{name}» (score {sc})"
+            if chip:
+                res["chip"] = chip
+            if flash:
+                res["flash"] = flash
+            if name.startswith("Phison") and len(raw) > 0x96:
+                res["fw"] = f"{raw[0x94]:02X}.{raw[0x95]:02X}.{raw[0x96]:02X}"
+                if len(raw) > 0xA0 and raw[0xA0] in (0x01, 0xA5):
+                    res["chip"] = f"{res['chip'] or 'Phison'} [Boot Mode]"
+            if res["chip"] and res["flash"]:
+                break
+
+        try:
+            r1, r2 = benchmark_read(handle)
             res["speed"] = (f"чтение: {r1:.1f} МБ/с (начало) / {r2:.1f} МБ/с (середина)"
                             if r1 and r2 else "чтение не замерить")
         except Exception:
@@ -2147,7 +2386,137 @@ class UsbWatcher(threading.Thread):
                         del self.seen[key]
             except Exception:
                 c = None
-            time.sleep(0.5)
+            time.sleep(2.0)
+
+
+# ---------- Досье для передачи на доработку ----------
+
+def export_handoff_data(app):
+    """Собирает всё нужное для удалённой доработки в один JSON."""
+    try:
+        report_all = "\n".join(app.format_report(d) for d in app.devices) \
+                     if app.devices else "устройств нет"
+    except Exception as e:
+        report_all = f"ошибка отчёта: {e}"
+    try:
+        journal = app.journal.get("1.0", tk.END).strip().splitlines()[-200:]
+    except Exception:
+        journal = []
+    db = app.db or {}
+    return {
+        "kind": "modern_chipgenius_handoff",
+        "format": PATCH_FORMAT,
+        "version": APP_VERSION,
+        "admin": is_admin(),
+        "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "frozen": bool(getattr(sys, "frozen", False)),
+        "devices_count": len(app.devices),
+        "report": report_all,
+        "journal_tail": journal,
+        "db_summary": {
+            "learned": db.get("learned", {}),
+            "vendor_cdb": {k: len(v) for k, v in (db.get("vendor_cdb") or {}).items()},
+            "controllers_count": len(db.get("controllers", {})),
+            "updated_at": db.get("updated_at", 0),
+        },
+    }
+
+
+def apply_patch_file(app, path):
+    """Применяет файл обновления: базы — сразу, код — к исходнику с бэкапом.
+    Патчи, не найденные в коде, пропускаются безопасно."""
+    report = []
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            patch = json.load(f)
+    except Exception as e:
+        return [f"файл не читается: {e}"]
+    if patch.get("kind") != "modern_chipgenius_patch":
+        return ["это не файл обновления Modern ChipGenius (нет kind=modern_chipgenius_patch)"]
+    if patch.get("format", 0) > PATCH_FORMAT:
+        return [f"формат патча {patch.get('format')} новее поддерживаемого ({PATCH_FORMAT}) — "
+                "сначала обновите программу"]
+    report.append(f"патч для версии: {patch.get('target_version', 'любая')}, "
+                  f"описание: {patch.get('description', '—')}")
+
+    merges = patch.get("db") or {}
+    if merges:
+        merged = 0
+        for section, items in merges.items():
+            if not isinstance(items, dict):
+                continue
+            local = app.db.setdefault(section, {})
+            for k, v in items.items():
+                if local.get(k) != v:
+                    local[k] = v
+                    merged += 1
+        if merged:
+            app.save_db(app.db)
+        report.append(f"базы: изменено записей {merged}")
+
+    for name, target in (("chip_tools", CHIP_TOOLS_DB),
+                         ("flash_ids", FLASH_ID_DB),
+                         ("chip_info", CHIP_INFO_DB)):
+        items = patch.get(name)
+        if isinstance(items, dict):
+            added = 0
+            for k, v in items.items():
+                if target.get(k) != v:
+                    target[k] = v
+                    added += 1
+            if added:
+                report.append(f"{name}: обновлено {added}")
+
+    code_patches = patch.get("code_patches") or []
+    if not code_patches:
+        return report
+    if getattr(sys, "frozen", False):
+        report.append("кодовые правки пропущены: программа запущена из exe — "
+                      "запустите chip_genius.py из исходников и повторите «Загрузить обновление»")
+        return report
+    src = os.path.join(get_app_dir(), "chip_genius.py")
+    if not os.path.exists(src):
+        return report + [f"исходник не найден: {src}"]
+    with open(src, "r", encoding="utf-8") as f:
+        code = f.read()
+    backup = os.path.join(get_app_dir(),
+                          time.strftime("chip_genius_backup_%Y%m%d_%H%M%S.py"))
+    with open(backup, "w", encoding="utf-8") as f:
+        f.write(code)
+    report.append(f"бэкап исходника: {backup}")
+    applied = 0
+    for i, p in enumerate(code_patches, 1):
+        find, replace = p.get("find"), p.get("replace")
+        if not find or replace is None:
+            report.append(f"правка {i}: пропуск (нет find/replace)")
+            continue
+        if find not in code:
+            report.append(f"правка {i}: пропуск — фрагмент не найден "
+                          "(возможно, уже применён или версия другая)")
+            continue
+        if code.count(find) > 1:
+            report.append(f"правка {i}: пропуск — фрагмент встречается {code.count(find)} раз, "
+                          "нужна однозначность")
+            continue
+        code = code.replace(find, replace)
+        applied += 1
+        report.append(f"правка {i}: применена — {p.get('note', '')}")
+    if applied:
+        with open(src, "w", encoding="utf-8") as f:
+            f.write(code)
+        try:
+            compile(code, src, "exec")
+            report.append(f"применено правок: {applied}; синтаксис проверен — OK. "
+                          "Перезапустите программу (или пересоберите exe).")
+        except SyntaxError as e:
+            with open(backup, "r", encoding="utf-8") as bf:
+                with open(src, "w", encoding="utf-8") as f:
+                    f.write(bf.read())
+            report.append(f"синтаксическая ошибка после правок: {e} — "
+                          f"исходник ОТКАЧЕН из {backup}")
+    else:
+        report.append("кодовых правок применено: 0")
+    return report
 
 # ---------- Приложение ----------
 
@@ -2155,7 +2524,7 @@ class ModernChipGenius:
     def __init__(self, root):
         self.root = root
         badge = "[Администратор]" if is_admin() else "[Обычный режим]"
-        self.root.title(f"Modern ChipGenius v8.7 {badge}")
+        self.root.title(f"Modern ChipGenius v{APP_VERSION} {badge}")
         self.root.geometry("1200x900")
         self.root.minsize(1000, 700)
         self.db = self.load_db()
@@ -2167,6 +2536,7 @@ class ModernChipGenius:
         self.cdb_dict = {}
         self.capture_thread = None
         self.btn_map = {}
+        self.probe_gen = 0
         self.build_ui()
         self.load_captured_cdb()
         self.watcher = UsbWatcher(self.watch_queue)
@@ -2361,7 +2731,7 @@ class ModernChipGenius:
             self.safe_scan()
         self.root.after(300, self.poll_watch_queue)
 
-    # ---------- Кнопки с подсветкой нажатой ----------
+    # ---------- Кнопки с подсветкой и подсказками ----------
 
     def _mkbtn(self, parent, text, cmd):
         b = tk.Button(parent, text=text, font=("Segoe UI", 9), relief="raised",
@@ -2369,6 +2739,9 @@ class ModernChipGenius:
                       command=lambda: self._press(text, cmd))
         b.pack(side=tk.LEFT, padx=3)
         self.btn_map[text] = b
+        tip = TOOLTIPS.get(text)
+        if tip:
+            ToolTip(b, tip)
         return b
 
     def _press(self, text, cmd):
@@ -2691,11 +3064,12 @@ class ModernChipGenius:
             messagebox.showwarning("Нужен Администратор", "Починка требует прав Администратора.")
             return
         if not messagebox.askyesno(
-                "Починка загрузочного сектора",
+                "Починка загрузчика",
                 "Данные НЕ удаляются.\n\n"
-                "1. Первые 16 секторов сохраняются в boot_backup.bin\n"
-                "2. Загрузочный сектор тома перезаписывается резервной копией\n"
-                "   FAT32 (база+6) или exFAT (база+12), с учётом MBR.\n\n"
+                "1. Первые 16 секторов сохраняются в boot_backup_*.bin\n"
+                "2. Если MBR цел — загрузочник тома восстанавливается из копии (база+6/база+12).\n"
+                "3. Если MBR стёрт — программа ищет живой загрузочник на типовых LBA\n"
+                "   (2048 и др.) и пересоздаёт MBR поверх него.\n\n"
                 "Продолжить?"):
             return
 
@@ -2732,7 +3106,7 @@ class ModernChipGenius:
             return
         if not messagebox.askyesno(
                 "Вернуть загрузчик из бэкапа",
-                "Секторы 0–15 будут перезаписаны из boot_backup.bin —\n"
+                "Секторы 0–15 будут перезаписаны из последнего boot_backup_*.bin —\n"
                 "того состояния, что было ДО последней починки.\n\n"
                 "Файлы не затрагиваются. Продолжить?"):
             return
@@ -2988,6 +3362,19 @@ class ModernChipGenius:
                                    "Устройство не привязано к диску — реанимировать нечего.\n"
                                    "Если флешка видна только как USB-устройство, она уже в Boot Mode.")
             return
+        if not messagebox.askyesno(
+                "Реанимация",
+                f"Устройство: {dev['name']} (VID {dev['vid']} PID {dev['pid']})\n\n"
+                "Что произойдёт:\n"
+                "1. Программный пересброс USB-порта — как перетыкание, но без выдёргивания.\n"
+                "2. «Раскачка» контроллера тремя командами INQUIRY.\n"
+                "3. Опрос вендорных команд — попытка вытащить модель контроллера и Flash ID.\n"
+                "4. Проверка читаемости секторов по всему объёму.\n\n"
+                "ДАННЫЕ НЕ УДАЛЯЮТСЯ.\n"
+                "Помогает, когда флешка отваливается, не видна как диск\n"
+                "или криво определяется после сбоя.\n\n"
+                "Запустить?"):
+            return
         self.cancel_event.clear()
         self.reset_progress()
 
@@ -3111,7 +3498,9 @@ class ModernChipGenius:
                 ("Маркировка чипов", self.show_marking_guide),
                 ("Захват команд", self.capture_commands),
                 ("Открыть прошивку", self.open_firmware),
-                ("Диагн. отчёт", self.export_diag)):
+                ("Диагн. отчёт", self.export_diag),
+                ("Выгрузить досье", self.export_handoff),
+                ("Загрузить обновление", self.load_patch)):
             self._mkbtn(btns2, text, cmd)
         self.btn_upd = self._mkbtn(btns2, "Обновить базу",
                                    lambda: self.update_db_online(silent=False))
@@ -3170,7 +3559,7 @@ class ModernChipGenius:
         except Exception:
             pass
 
-    # ---------- Сканирование ----------
+    # ---------- Быстрое сканирование + фоновое дообследование ----------
 
     def scan(self):
         if self.scanning:
@@ -3203,7 +3592,6 @@ class ModernChipGenius:
                 })
             v_db = self.db.get("vendors", {})
             c_db = self.db.get("controllers", {})
-            n_db = self.db.get("nand_vendors", {})
             learned = self.db.get("learned", {})
             chip_info = dict(CHIP_INFO_DB)
             chip_info.update(self.db.get("chip_info", {}))
@@ -3257,16 +3645,7 @@ class ModernChipGenius:
                     except Exception:
                         pass
                 volumes = get_volume_details(drive_letters)
-                ll = None
-                if linked:
-                    try:
-                        ll = query_lowlevel(linked["id"], vid, n_db,
-                                            claimed_gb=linked["gb"])
-                    except Exception as le:
-                        ll = {"error": f"низкоуровневый опрос не прошёл: {le}"}
                 hint = c_db.get(f"{vid}:{pid}", "Не найдено в базе")
-                final_chip = f"{ll['chip']} ({hint})" if (ll and ll.get("chip")) else hint
-                tool, tool_src = recommend_mptool(vid, final_chip, pid)
                 vid_verdict, _fam = assess_vid(vid, pid, dev.Name, c_db)
                 item_data = {
                     "name": dev.Name or "USB Device",
@@ -3274,38 +3653,94 @@ class ModernChipGenius:
                     "pid": pid,
                     "vendor": v_db.get(vid, dev.Manufacturer or "Неизвестно"),
                     "serial": serial,
-                    "chip": final_chip,
-                    "tool": tool,
-                    "tool_src": tool_src,
+                    "chip": hint,
+                    "tool": "определяется...",
+                    "tool_src": SEARCH_HINT,
                     "did": did,
                     "disk": linked,
-                    "ll": ll,
+                    "ll": {"deferred": True} if linked else None,
                     "learned": (learned.get(serial) if serial not in ("Нет", "Системный ID", "")
                                 else None) or learned.get(f"{vid}:{pid}"),
                     "chip_info": chip_info.get(f"{vid}:{pid}"),
                     "vid_verdict": vid_verdict,
                     "family": _fam,
-                    "usb_info": get_usb_info(vid, pid, did),
-                    "bus_desc": get_bus_reported_desc(did),
+                    "usb_info": None,
+                    "bus_desc": None,
                     "volumes": volumes,
-                    "vol_diag": diagnose_volume(linked["id"]) if linked else None,
+                    "vol_diag": None,
                 }
                 self.devices.append(item_data)
                 tags = ("boot",) if vid in ("0000", "FFFF") else ("ok",)
                 self.tree.insert("", tk.END, iid=str(len(self.devices) - 1), tags=tags, values=(
                     item_data["name"], vid, pid,
-                    final_chip if final_chip != "Не найдено в базе" else "—",
+                    hint if hint != "Не найдено в базе" else "—",
                     _fam or "—",
                     linked["model"] if linked else "—",
                     serial,
                 ))
             self.set_statusbar(f"Готово. Устройств: {len(self.devices)}, "
-                               f"флеш-дисков: {len(disks)}, {time.strftime('%H:%M:%S')}")
+                               f"флеш-дисков: {len(disks)} — дообследование в фоне")
+            self.probe_gen += 1
+            threading.Thread(target=self._deep_probe,
+                             args=(self.probe_gen,), daemon=True).start()
         except Exception as e:
             self.journal_write(f"Ошибка сканирования: {e}")
             self.set_statusbar(f"Ошибка сканирования: {e}")
         finally:
             self.scanning = False
+
+    def _deep_probe(self, gen):
+        """Фоновое дообследование: контроллер, Flash ID, хаб, том —
+        интерфейс при этом отзывчив, результаты появляются по мере готовности."""
+        devs = list(self.devices)
+        for i, dev in enumerate(devs):
+            if gen != self.probe_gen:
+                return
+            vid, pid, did = dev["vid"], dev["pid"], dev["did"]
+            try:
+                dev["usb_info"] = get_usb_info(vid, pid, did)
+            except Exception:
+                pass
+            try:
+                dev["bus_desc"] = get_bus_reported_desc(did)
+            except Exception:
+                pass
+            disk = dev.get("disk")
+            if disk and disk.get("id"):
+                try:
+                    dev["ll"] = query_lowlevel(disk["id"], vid,
+                                               self.db.get("nand_vendors", {}),
+                                               claimed_gb=disk.get("gb"))
+                except Exception as e:
+                    dev["ll"] = {"error": f"низкоуровневый опрос не прошёл: {e}"}
+                try:
+                    dev["vol_diag"] = diagnose_volume(disk["id"])
+                except Exception:
+                    dev["vol_diag"] = None
+            self.root.after(0, lambda idx=i, d=dev: self._refresh_device(idx, d))
+
+    def _refresh_device(self, idx, dev):
+        if idx >= len(self.devices) or self.devices[idx] is not dev:
+            return
+        ll = dev.get("ll") or {}
+        chip = ll.get("chip")
+        hint = self.db.get("controllers", {}).get(f"{dev['vid']}:{dev['pid']}", "Не найдено в базе")
+        final_chip = f"{chip} ({hint})" if chip else hint
+        dev["chip"] = final_chip
+        tool, tool_src = recommend_mptool(dev["vid"], final_chip, dev["pid"])
+        dev["tool"], dev["tool_src"] = tool, tool_src
+        try:
+            self.tree.item(str(idx), values=(
+                dev["name"], dev["vid"], dev["pid"],
+                final_chip if final_chip != "Не найдено в базе" else "—",
+                dev.get("family") or "—",
+                dev["disk"]["model"] if dev.get("disk") else "—",
+                dev["serial"]))
+        except Exception:
+            pass
+        sel = self.tree.selection()
+        if sel and sel[0] == str(idx):
+            self.on_select()
 
     # ---------- Отчёт ----------
 
@@ -3380,6 +3815,11 @@ class ModernChipGenius:
             lines += [f"Диск               : {disk['model']} ({disk['gb']} GB, разделов: {disk['parts']})",
                       f"Device Revision    : {disk['fw']}"]
         lines.append("-" * 76)
+
+        if ll.get("deferred"):
+            lines.append("Низкоуровневый опрос: выполняется в фоне — результаты появятся через несколько секунд")
+        elif ll.get("error"):
+            lines.append(f"Низкоуровневый опрос: {ll['error']}")
 
         if ll.get("inq_family"):
             lines.append(f"Определён по INQUIRY  : {ll['inq_family']} "
@@ -3527,23 +3967,41 @@ class ModernChipGenius:
     def copy_text(self):
         text = self.txt.get(1.0, tk.END).strip()
         if not text:
+            self.journal_write("Копирование: отчёт пуст — сначала выберите устройство в списке.")
             return
         self.root.clipboard_clear()
         self.root.clipboard_append(text)
         self.root.update()
+        path = filedialog.asksaveasfilename(
+            defaultextension=".txt", filetypes=[("Текстовый файл", "*.txt")],
+            initialfile=time.strftime("report_%Y%m%d_%H%M%S.txt"),
+            initialdir=get_app_dir(),
+            title="Куда сохранить отчёт (или Отмена — только в буфере)")
+        if path:
+            try:
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(text)
+                self.journal_write(f"Отчёт: скопирован в буфер И сохранён в {path}")
+            except Exception as e:
+                self.journal_write(f"Отчёт: сохранение не удалось ({e}); текст остался в буфере обмена")
+        else:
+            self.journal_write("Отчёт: скопирован в буфер обмена (файл не сохранялся)")
 
     def save_json(self):
         if not self.devices:
             return
         path = filedialog.asksaveasfilename(
             defaultextension=".json", filetypes=[("JSON", "*.json")],
-            initialfile="report.json",
+            initialfile=time.strftime("report_%Y%m%d_%H%M%S.json"),
+            initialdir=get_app_dir(),
         )
         if not path:
             return
         try:
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(self.devices, f, ensure_ascii=False, indent=2, default=str)
+            self.journal_write(f"JSON сохранён: {path}")
+            messagebox.showinfo("Сохранить JSON", f"Файл сохранён:\n{path}")
         except Exception as e:
             messagebox.showerror("Ошибка сохранения", str(e))
 
@@ -3551,7 +4009,7 @@ class ModernChipGenius:
 
     def export_diag(self):
         lines = ["Modern ChipGenius — диагностический отчёт",
-                 f"Версия: v8.7 | Администратор: {is_admin()} | "
+                 f"Версия: v{APP_VERSION} | Администратор: {is_admin()} | "
                  f"{time.strftime('%Y-%m-%d %H:%M:%S')}",
                  "=" * 76, ""]
         if not self.devices:
@@ -3576,6 +4034,39 @@ class ModernChipGenius:
                 os.startfile(get_app_dir())
         except Exception as e:
             messagebox.showerror("Ошибка", str(e))
+
+    # ---------- Досье и обновление ----------
+
+    def export_handoff(self):
+        data = export_handoff_data(self)
+        path = filedialog.asksaveasfilename(
+            defaultextension=".json", filetypes=[("Досье ChipGenius", "*.json")],
+            initialfile=time.strftime("handoff_%Y%m%d_%H%M%S.json"),
+            initialdir=get_app_dir(),
+            title="Куда сохранить досье для доработки")
+        if not path:
+            return
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+            self.journal_write(f"Досье сохранено: {path}")
+            if messagebox.askyesno("Досье готово",
+                                   f"Сохранено:\n{path}\n\nОткрыть папку?"):
+                os.startfile(get_app_dir())
+        except Exception as e:
+            messagebox.showerror("Ошибка", str(e))
+
+    def load_patch(self):
+        path = filedialog.askopenfilename(
+            filetypes=[("Файл обновления", "*.json")],
+            initialdir=get_app_dir(),
+            title="Выберите файл обновления")
+        if not path:
+            return
+        report = apply_patch_file(self, path)
+        self.safe_scan()
+        self.journal_write("Обновление: " + " | ".join(report))
+        messagebox.showinfo("Загрузить обновление", "\n".join(report))
 
 
 if __name__ == "__main__":
