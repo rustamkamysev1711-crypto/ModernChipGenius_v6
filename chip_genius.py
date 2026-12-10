@@ -652,7 +652,6 @@ DEFAULT_DATABASE = {
     "history": {},
     "updated_at": 0,
 }
-
 # ---------- Расшифровка и вычисление Flash ID ----------
 
 ONFI_DENSITY_LO = {
@@ -790,7 +789,6 @@ def detect_family_by_inquiry(inq):
 # ---------- Низкоуровневый доступ ----------
 
 RAW_PATH_PREFIX = "\\\\.\\"
-
 
 GENERIC_READ = 0x80000000
 GENERIC_WRITE = 0x40000000
@@ -1760,7 +1758,6 @@ def fix_fat_boot_sector(drive_path, log_cb):
         total = get_disk_size(handle)
         total_sectors = (total // 512) if total else 0
 
-        # --- случай 1: MBR жив — починка загрузочника тома ---
         mbr_alive = False
         base = 0
         if bs[510:512] == b"\x55\xAA":
@@ -1808,7 +1805,6 @@ def fix_fat_boot_sector(drive_path, log_cb):
                 steps.append(("Починка", "резервной копии не найдено — «Спасение файлов»"))
             return steps
 
-        # --- случай 2: MBR стёрт — ищем живой загрузочник тома на типовых LBA ---
         k0 = vbr_kind(bs)
         if k0:
             steps.append(("Диагноз", f"загрузочный сектор цел ({k0}, superfloppy без MBR) — "
@@ -2113,87 +2109,6 @@ def rescue_probe(drive_path, usb_pnpid, vid, nand_db, log_cb,
         ctypes.windll.kernel32.CloseHandle(handle)
 
 
-def query_lowlevel(drive_path, vid, nand_db, claimed_gb=None):
-    if not drive_path:
-        return {"error": "Диск не привязан."}
-    if not is_admin():
-        return {"error": "Запустите программу от имени Администратора для чтения Flash ID и памяти NAND."}
-    handle, err = open_device(drive_path)
-    if handle is None:
-        return {"error": f"Нет доступа к {drive_path} (Код: {err})."}
-    try:
-        inq = send_raw_cdb(handle, [0x12, 0x00, 0x00, 0x00, 96, 0x00], 96)
-        if not inq:
-            return {"error": "Устройство не ответило на SCSI INQUIRY."}
-        v_id = inq[8:16].decode("ascii", errors="replace").strip()
-        p_id = inq[16:32].decode("ascii", errors="replace").strip()
-        p_rev = inq[32:36].decode("ascii", errors="replace").strip()
-        vs_bytes = inq[36:56]
-        fam_marker = detect_family_by_inquiry(inq)
-        res = {
-            "scsi_vendor": v_id, "scsi_product": p_id, "scsi_rev": p_rev,
-            "vs_ascii": "".join(chr(b) if 32 <= b <= 126 else "." for b in vs_bytes),
-            "chip": None, "flash": None, "fw": None, "dump": None,
-            "probe": None, "capacity": None, "real_gb": None,
-            "speed": None, "partitions": None,
-            "inq_family": fam_marker,
-        }
-
-        def fam_rank(cmd_name):
-            for fam, prefix in (("Phison", "Phison"), ("Silicon Motion (SMI)", "SMI"),
-                                ("Alcor Micro", "Alcor"), ("Chipsbank", "Chipsbank"),
-                                ("Innostor", "Innostor"), ("USBest", "USBest"),
-                                ("Skymedi", "Skymedi"),
-                                ("FirstChip / Yisheng", "FirstChip")):
-                if fam_marker == fam and cmd_name.startswith(prefix):
-                    return 0
-            return 1
-
-        order = list(VENDOR_CDB_POOL)
-        order.sort(key=lambda x: fam_rank(x[0]))
-        if vid in ("13FE", "0951", "05DC"):
-            order.sort(key=lambda x: 0 if x[0].startswith("Phison") else 1)
-        elif vid == "090C":
-            order.sort(key=lambda x: 0 if x[0].startswith("SMI") else 1)
-        elif vid == "058F":
-            order.sort(key=lambda x: 0 if x[0].startswith("Alcor") else 1)
-        elif vid in ("1E3D", "1287"):
-            order.sort(key=lambda x: 0 if x[0].startswith("Chipsbank") else 1)
-        elif vid == "1F75":
-            order.sort(key=lambda x: 0 if x[0].startswith("Innostor") else 1)
-        elif vid == "1307":
-            order.sort(key=lambda x: 0 if x[0].startswith("USBest") else 1)
-        elif vid == "0D49":
-            order.sort(key=lambda x: 0 if x[0].startswith("Skymedi") else 1)
-        elif vid == "346D":
-            order.sort(key=lambda x: 0 if x[0].startswith(("FirstChip", "Захват")) else 1)
-        order.sort(key=lambda x: 0 if x[0].startswith("Захват") else 1)
-
-        best_score = 0
-        for name, cdb, offsets in order:
-            raw = send_raw_cdb(handle, cdb, 512, timeout=10, retries=3)
-            if not raw:
-                continue
-            sc, chip, flash, _ = score_response(raw, nand_db, offsets)
-            if sc <= best_score:
-                continue
-            best_score = sc
-            res["dump"] = " ".join(f"{b:02X}" for b in raw[:64])
-            res["probe"] = f"ответ получен на команду «{name}» (score {sc})"
-            if chip:
-                res["chip"] = chip
-            if flash:
-                res["flash"] = flash
-            if name.startswith("Phison") and len(raw) > 0x96:
-                res["fw"] = f"{raw[0x94]:02X}.{raw[0x95]:02X}.{raw[0x96]:02X}"
-                if len(raw) > 0xA0 and raw[0xA0] in (0x01, 0xA5):
-                    res["chip"] = f"{res['chip'] or 'Phison'} [Boot Mode]"
-            if res["chip"] and res["flash"]:
-                break
-
-        try:
-            r1, r2 = benchmark_read(handle)
-            res["speed"] = (f"чтение: {r1:.1f} МБ/
 def query_lowlevel(drive_path, vid, nand_db, claimed_gb=None):
     if not drive_path:
         return {"error": "Диск не привязан."}
