@@ -39,7 +39,7 @@ REMOTE_DB_URL = (
     "ModernChipGenius_v6/main/controllers.json"
 )
 UPDATE_INTERVAL_DAYS = 7
-APP_VERSION = "8.9"
+APP_VERSION = "8.12"
 PATCH_FORMAT = 1
 
 
@@ -900,17 +900,23 @@ TOOLTIPS = {
                         "папку выберете в диалоге.",
     "Сохранить JSON": "Сохраняет все данные сканирования в файл .json (папку выберете в диалоге), "
                       "после сохранения покажет путь.",
-    "Тест поверхности": "Читает весь диск от начала до конца. Данные НЕ трогает. Показывает "
-                        "реальную читаемую ёмкость и начало сбойной зоны.",
+    "Тест поверхности": "Читает весь диск по 1 МБ. Данные НЕ трогает. Считает сбойные секторы, "
+                        "процент живой памяти и показывает зоны сбоев. «Стоп» сохраняет результат "
+                        "по пройденной части.",
     "Тест записи": "ПЕРЕЗАПИСЫВАЕТ 128 МБ нулями (начало + середина). Показывает реальную скорость "
                    "записи. Не запускать, если данные нужны.",
     "Извлечь накопитель": "Безопасное извлечение как через «зелёный треугольник»: Windows сбрасывает "
                           "кэш на флешку и отключает устройство. После нажатия флешку можно вынимать.",
+    "Проверка здоровья": "Быстрый тест памяти: 16 точек по 2 МБ равномерно по объёму, 1–3 минуты. "
+                         "Показывает процент живой памяти, скорость и даёт вердикт: перепрошивать "
+                         "или память уже доживает.",
+    "Стоп всех процессов": "Одним нажатием останавливает ВСЁ: тесты, спасение файлов, формат, "
+                           "реанимацию и захват команд.",
     "Стоп": "Прерывает текущую операцию: тесты, спасение, захват, формат. Захват команд после "
             "«Стоп» предложит сохранить найденное.",
-    "Проверить и подключить том": "После починки MBR: проверяет таблицу разделов и загрузочник, "
-                                  "согласует размер раздела с длиной тома, выполняет diskpart rescan "
-                                  "и назначает букву диска. Данные НЕ трогаются.",
+    "Проверить и подключить": "После починки MBR: проверяет таблицу разделов и загрузочник, "
+                              "согласует размер раздела с длиной тома, выполняет diskpart rescan "
+                              "и назначает букву диска. Данные НЕ трогаются.",
     "Починить загрузочник": "Восстанавливает загрузчик БЕЗ потери данных: если MBR цел — чинит "
                             "загрузочник тома из его копии (база+6 / база+12); если MBR стёрт — "
                             "ищет живой загрузочник (LBA 2048 и др.) и пересоздаёт MBR. Бэкап перед "
@@ -939,7 +945,7 @@ TOOLTIPS = {
     "Открыть прошивку": "Открывает браузер на странице с MP-утилитами для вашей семьи контроллера.",
     "Диагн. отчёт": "Сохраняет ВСЁ в diagnostic_report.txt рядом с программой: отчёты по устройствам, "
                     "диагноз тома и журнал. Файл можно прислать для разбора.",
-    "Обновить базу": "Скачивает свежие базы VID/PID и контроллеров из интернета.",
+    "Обновить базу": "Скачивает свежие базы VID/PID и контроллеров из интернета (usb-ids + репозиторий).",
     "Выгрузить досье": "Собирает версию, отчёты по устройствам, диагнозы томов, журнал и сводку "
                        "базы в один JSON — пришлите его для подготовки точного патча.",
     "Загрузить обновление": "Открывает файл патча (JSON): базы обновляются сразу, правки кода "
@@ -1037,8 +1043,8 @@ def _cm_get_address(devinst):
 
 def get_usb_info(vid, pid, did=None):
     """Скорость шины (bcdUSB) и максимальный ток (bMaxPower) через хаб.
-    Путь к хабу НЕ приводится к нижнему регистру: символические ссылки
-    Windows регистрозависимы."""
+    Путь к интерфейсу хаба даёт сама Windows через CM_Get_Device_Interface_ListW —
+    без ручной сборки строки, которая не работает на всех системах."""
     result = {"speed": None, "max_current": None, "port": None}
     if not did:
         return result
@@ -1049,6 +1055,22 @@ def get_usb_info(vid, pid, did=None):
         log_file(f"USB-инфо: устройство не найдено в дереве ({did})")
         return result
     kernel32.CreateFileW.restype = wintypes.HANDLE
+
+    def hub_interface_path(dev_id):
+        """Путь к интерфейсу хаба от самого Windows — без ручной сборки строки."""
+        g = _make_guid(GUID_DEVINTERFACE_USB_HUB)
+        size = wintypes.ULONG(0)
+        ret = cfg.CM_Get_Device_Interface_List_SizeW(
+            ctypes.byref(size), ctypes.byref(g), dev_id, 0)
+        if ret != 0 or not size.value:
+            return None
+        buf = ctypes.create_unicode_buffer(size.value)
+        ret = cfg.CM_Get_Device_Interface_ListW(
+            ctypes.byref(g), dev_id, buf, size.value, 0)
+        if ret != 0 or not buf.value:
+            return None
+        return buf.value
+
     hub = None
     node = devinst
     for level in range(1, 7):
@@ -1059,14 +1081,18 @@ def get_usb_info(vid, pid, did=None):
         buf = ctypes.create_unicode_buffer(512)
         if cfg.CM_Get_Device_IDW(parent, buf, 512, 0) != 0:
             break
-        hub_path = ("\\\\?\\" + buf.value.replace("\\", "#")
-                    + "#{" + GUID_DEVINTERFACE_USB_HUB + "}")
+        hub_path = hub_interface_path(buf.value)
+        if not hub_path:
+            node = parent
+            continue
         h = kernel32.CreateFileW(hub_path, GENERIC_READ | GENERIC_WRITE,
                                  FILE_SHARE_READ | FILE_SHARE_WRITE, None,
                                  OPEN_EXISTING, 0, None)
         if h not in (INVALID_HANDLE_VALUE, 0xFFFFFFFFFFFFFFFF):
             hub = h
             break
+        log_file(f"USB-инфо: хаб {buf.value} найден, но не открылся "
+                 f"(Код {ctypes.GetLastError()})")
         node = parent
     if hub is None:
         log_file("USB-инфо: интерфейс хаба не открылся ни на одном уровне предков")
@@ -1229,7 +1255,7 @@ def score_response(raw, nand_db, offsets):
 
 
 def probe_vendor_commands(handle, nand_db, prefer_vid=None,
-                          timeout=10, retries=2, retry_delay=0.3):
+                          timeout=10, retries=2, retry_delay=0.3, progress_cb=None):
     best = (0, None, None, None, None)
     order = list(VENDOR_CDB_POOL)
     if prefer_vid in ("13FE", "0951"):
@@ -1249,7 +1275,11 @@ def probe_vendor_commands(handle, nand_db, prefer_vid=None,
     elif prefer_vid == "346D":
         order.sort(key=lambda x: 0 if x[0].startswith(("FirstChip", "Захват")) else 1)
     order.sort(key=lambda x: 0 if x[0].startswith("Захват") else 1)
-    for name, cdb, offsets in order:
+    total_cmds = len(order)
+    for ci, (name, cdb, offsets) in enumerate(order):
+        if progress_cb:
+            progress_cb(ci * 50 / total_cmds,
+                        f"Реанимация: команда {ci + 1} из {total_cmds}")
         raw = send_raw_cdb(handle, cdb, 512, timeout=timeout,
                            retries=retries, retry_delay=retry_delay)
         score, chip, flash, ok_raw = score_response(raw, nand_db, offsets)
@@ -1450,7 +1480,11 @@ SURFACE_CHUNK = 1024 * 1024
 
 
 def surface_scan(handle, cancel_event=None, progress_cb=None, log_cb=None):
-    """Проходит весь диск чтением по 1 МБ и считает нечитаемые зоны."""
+    """Проходит весь диск чтением по 1 МБ. Считает:
+    - сбойные секторы (1 МБ = 2048 секторов);
+    - процент живой памяти;
+    - карту сбойных зон (где начинаются и заканчиваются сбои).
+    Данные НЕ трогает. «Стоп» сохраняет результат по пройденной части."""
     total = get_disk_size(handle)
     if not total or total <= 0:
         return {"verdict": "размер не определён"}
@@ -1458,41 +1492,135 @@ def surface_scan(handle, cancel_event=None, progress_cb=None, log_cb=None):
     buf = ctypes.create_string_buffer(SURFACE_CHUNK)
     got = wintypes.DWORD(0)
     pos = 0
-    err_pos = None
-    ok_gb = 0.0
-    err_gb = 0.0
+    ok_bytes = 0.0
+    bad_bytes = 0.0
+    cur_bad_start = None
+    ranges = []
     t0 = time.perf_counter()
     while pos < total:
         if cancel_event is not None and cancel_event.is_set():
-            return {"verdict": "остановлено пользователем",
-                    "ok_gb": ok_gb, "err_gb": err_gb,
-                    "err_start_pct": round(err_pos * 100 / total, 1) if err_pos else None}
+            break
         high = wintypes.LONG(pos >> 32)
         kernel32.SetFilePointer(handle, wintypes.DWORD(pos & 0xFFFFFFFF),
                                 ctypes.byref(high), FILE_BEGIN)
-        if not kernel32.ReadFile(handle, buf, SURFACE_CHUNK, ctypes.byref(got), None) or got.value == 0:
-            if err_pos is None:
-                err_pos = pos
+        chunk_bad = True
+        if kernel32.ReadFile(handle, buf, SURFACE_CHUNK, ctypes.byref(got), None) \
+                and got.value == SURFACE_CHUNK:
+            chunk_bad = False
+        if chunk_bad:
+            bad_bytes += SURFACE_CHUNK
+            if cur_bad_start is None:
+                cur_bad_start = pos
                 if log_cb:
-                    log_cb(f"Тест поверхности: первая нечитаемая зона на "
+                    log_cb(f"Тест поверхности: сбойная зона начинается на "
                            f"{pos * 100 / total:.1f}% объёма")
-            err_gb += SURFACE_CHUNK / (1024**3)
         else:
-            if err_pos is None:
-                ok_gb += got.value / (1024**3)
+            ok_bytes += got.value
+            if cur_bad_start is not None:
+                ranges.append((round(cur_bad_start * 100 / total, 1),
+                               round(pos * 100 / total, 1)))
+                cur_bad_start = None
         pos += SURFACE_CHUNK
         if progress_cb:
-            progress_cb(pos * 100 / total, f"Тест поверхности: {pos * 100 / total:.0f}%")
+            progress_cb(pos * 100 / total,
+                        f"Тест поверхности: {pos * 100 / total:.0f}%, "
+                        f"живых: {ok_bytes / (1024**3):.1f} GB, "
+                        f"сбойных: {bad_bytes / (1024**3):.2f} GB")
+    if cur_bad_start is not None:
+        ranges.append((round(cur_bad_start * 100 / total, 1),
+                       round(min(pos, total) * 100 / total, 1)))
     dt = time.perf_counter() - t0
-    res = {"ok_gb": round(ok_gb, 2), "err_gb": round(err_gb, 2),
-           "speed": round((ok_gb * 1024) / dt, 1) if dt > 0 else None}
-    if err_pos is None:
-        res["verdict"] = "весь объём читается без ошибок"
+    scanned = ok_bytes + bad_bytes
+    health_pct = round(ok_bytes * 100 / scanned, 2) if scanned else None
+    bad_sectors = int(bad_bytes // 512)
+    res = {
+        "ok_gb": round(ok_bytes / (1024**3), 2),
+        "err_gb": round(bad_bytes / (1024**3), 2),
+        "bad_sectors": bad_sectors,
+        "health_pct": health_pct,
+        "speed": round((ok_bytes / (1024**2)) / dt, 1) if dt > 0 and ok_bytes else None,
+        "scanned_pct": round(scanned * 100 / total, 1),
+        "bad_ranges": ranges[:10],
+        "stopped": bool(cancel_event is not None and cancel_event.is_set()),
+    }
+    if bad_bytes == 0 and not res["stopped"]:
+        res["verdict"] = "весь объём читается без ошибок — память живая"
+    elif bad_bytes == 0:
+        res["verdict"] = (f"пройдено {res['scanned_pct']}% объёма — сбоев не найдено; "
+                          "память на этой части живая")
+    elif health_pct >= 99:
+        res["verdict"] = ("память почти живая: единичные сбои, флешка рабочая, "
+                          "но деградация уже началась")
+    elif health_pct >= 95:
+        res["verdict"] = "память деградирует: до 5% объёма сбойное — важное копируйте"
+    elif health_pct >= 80:
+        res["verdict"] = "память заметно изношена — флешке не доверять важные данные"
     else:
-        res["verdict"] = (f"читается {res['ok_gb']} GB, далее сбой с "
-                          f"{err_pos * 100 / total:.0f}% — вероятен фейковый объём "
-                          f"или деградация NAND")
-        res["err_start_pct"] = round(err_pos * 100 / total, 1)
+        res["verdict"] = "память в тяжёлом состоянии — флешка на грани отказа"
+    if res["stopped"]:
+        res["verdict"] += " (тест прерван пользователем)"
+    if log_cb and ranges:
+        log_cb("Тест поверхности: сбойные зоны: " +
+               "; ".join(f"{a}–{b}%" for a, b in ranges))
+    return res
+
+
+# ---------- Быстрая проверка здоровья флеш-памяти ----------
+
+def quick_health_check(handle, cancel_event=None, progress_cb=None, log_cb=None):
+    """Экспресс-тест: 16 чтений по 2 МБ равномерно по всему объёму.
+    Оценивает процент живой памяти, скорость и сбойные точки.
+    На медленной флешке занимает 1–3 минуты вместо 12 часов."""
+    total = get_disk_size(handle)
+    if not total or total <= 0:
+        return {"verdict": "размер не определён"}
+    kernel32 = ctypes.windll.kernel32
+    CHUNK = 2 * 1024 * 1024
+    SAMPLES = 16
+    buf = ctypes.create_string_buffer(CHUNK)
+    got = wintypes.DWORD(0)
+    ok_samples = 0
+    bad_samples = 0
+    speeds = []
+    bad_pcts = []
+    t0 = time.perf_counter()
+    for s in range(SAMPLES):
+        if cancel_event is not None and cancel_event.is_set():
+            break
+        pct = (s + 1) * 100.0 / (SAMPLES + 1)
+        offset = int(total * pct / 100)
+        offset -= offset % 512
+        high = wintypes.LONG(offset >> 32)
+        kernel32.SetFilePointer(handle, wintypes.DWORD(offset & 0xFFFFFFFF),
+                                ctypes.byref(high), FILE_BEGIN)
+        st = time.perf_counter()
+        ok = (kernel32.ReadFile(handle, buf, CHUNK, ctypes.byref(got), None)
+              and got.value == CHUNK)
+        dt = time.perf_counter() - st
+        if ok:
+            ok_samples += 1
+            if dt > 0:
+                speeds.append(CHUNK / (1024 * 1024) / dt)
+        else:
+            bad_samples += 1
+            bad_pcts.append(round(pct, 1))
+        if progress_cb:
+            progress_cb((s + 1) * 100 / SAMPLES,
+                        f"Проверка здоровья: точка {s + 1} из {SAMPLES}")
+    dt_all = time.perf_counter() - t0
+    done = ok_samples + bad_samples
+    if not done:
+        return {"verdict": "остановлено до первой точки"}
+    res = {
+        "samples": done,
+        "ok_samples": ok_samples,
+        "bad_samples": bad_samples,
+        "health_pct": round(ok_samples * 100 / done, 1),
+        "speed": round(sum(speeds) / len(speeds), 2) if speeds else 0.0,
+        "bad_pcts": bad_pcts,
+        "stopped": bool(cancel_event is not None and cancel_event.is_set()),
+        "duration_s": round(dt_all, 1),
+    }
     return res
 
 
@@ -1674,7 +1802,8 @@ def recover_volume(disk_index, log_cb, cancel_event=None, progress_cb=None):
         progress_cb(20, "Восстановление: diskpart работает...")
     try:
         proc = subprocess.run(["diskpart", "/s", path],
-                              capture_output=True, text=True, timeout=180)
+                              capture_output=True, text=True, timeout=180,
+                              encoding="cp866", errors="replace")
         out = (proc.stdout or "") + (proc.stderr or "")
         for line in out.splitlines():
             line = line.strip()
@@ -1946,7 +2075,8 @@ def rescan_and_attach(disk_index, drive_path, log_cb):
         f.write(script)
     try:
         proc = subprocess.run(["diskpart", "/s", path],
-                              capture_output=True, text=True, timeout=120)
+                              capture_output=True, text=True, timeout=120,
+                              encoding="cp866", errors="replace")
         out = (proc.stdout or "") + (proc.stderr or "")
         for line in out.splitlines():
             line = line.strip()
@@ -2218,9 +2348,10 @@ def rescue_probe(drive_path, usb_pnpid, vid, nand_db, log_cb,
         steps.append(("Раскачка", "3 команды INQUIRY отправлены"))
         if progress_cb:
             progress_cb(25, "Реанимация: раскачка готова")
-        log_cb("Реанимация: агрессивный опрос вендорных команд (до 5 попыток на команду)...")
+        log_cb("Реанимация: опрос вендорных команд (быстрый режим)...")
         score, chip, flash, raw, src = probe_vendor_commands(
-            handle, nand_db, vid, timeout=30, retries=5, retry_delay=1.0)
+            handle, nand_db, vid, timeout=8, retries=2, retry_delay=0.3,
+            progress_cb=progress_cb)
         steps.append(("Опрос пула", f"лучший ответ: «{src}» (score {score})" if src else "ответов нет"))
         if src:
             log_cb(f"  → ответ получен на команду «{src}», score {score}")
@@ -2230,7 +2361,7 @@ def rescue_probe(drive_path, usb_pnpid, vid, nand_db, log_cb,
             steps.append(("Отмена", "остановлено перед проверкой ёмкости"))
             return steps, chip, flash, raw
         log_cb("Реанимация: проверка секторов по всему объёму...")
-        cap = check_real_capacity(handle, probe_pct=(1, 10, 25, 50, 75, 90, 99))
+        cap = check_real_capacity(handle, probe_pct=(5, 50, 95))
         steps.append(("Проверка ёмкости", f"заявлено {cap['claimed_gb']} GB — {cap['verdict']}"))
         for det in cap.get("details", []):
             log_cb(f"  → {det}")
@@ -2584,6 +2715,8 @@ class ModernChipGenius:
         self.capture_thread = None
         self.btn_map = {}
         self.probe_gen = 0
+        self.live_feed_count = 0
+        self._last_progress_text = None
         self.build_ui()
         self.load_captured_cdb()
         self.watcher = UsbWatcher(self.watch_queue)
@@ -2742,6 +2875,9 @@ class ModernChipGenius:
                 self.progress["value"] = max(0, min(100, pct))
                 if text:
                     self.progress_lbl.config(text=text)
+                    if text != self._last_progress_text:
+                        self._last_progress_text = text
+                        self.journal_write(text)
             except Exception:
                 pass
         self.root.after(0, upd)
@@ -2750,13 +2886,24 @@ class ModernChipGenius:
         self.root.after(0, lambda: (self.progress.config(value=0),
                                     self.progress_lbl.config(text="")))
 
-    # ---------- Журнал ----------
+    # ---------- Журнал + живой поток в чёрное окно ----------
 
     def journal_write(self, line):
         ts = time.strftime("%H:%M:%S")
+        txt_line = f"[{ts}] {line}"
         try:
-            self.journal.insert(tk.END, f"[{ts}] {line}\n")
+            self.journal.insert(tk.END, txt_line + "\n")
             self.journal.see(tk.END)
+        except Exception:
+            pass
+        # Живой дублирующий поток в чёрное окно: видно всё в реальном времени
+        try:
+            self.txt.insert(tk.END, txt_line + "\n")
+            self.txt.see(tk.END)
+            self.live_feed_count += 1
+            if self.live_feed_count >= 400:
+                self.txt.delete("1.0", tk.END)
+                self.live_feed_count = 0
         except Exception:
             pass
         log_file(line)
@@ -2801,7 +2948,7 @@ class ModernChipGenius:
 
     def capture_commands(self):
         if self.capturing:
-            messagebox.showinfo("Уже идёт", "Захват запущен — нажмите «Стоп» для завершения.")
+            messagebox.showinfo("Уже идёт", "Захват запущен — нажмите «Стоп всех процессов» для завершения.")
             return
         pipes = find_usbpcap_devices()
         if not pipes:
@@ -2810,7 +2957,7 @@ class ModernChipGenius:
                 "Установите USBPcap (идёт с Wireshark) и перезапустите программу.\n\n"
                 "Как пользоваться:\n1. Подключите флешку.\n2. Нажмите «Захват команд».\n"
                 "3. Запустите MP-утилиту и нажмите в ней Scan.\n"
-                "4. «Стоп» — программа покажет вендорные команды.")
+                "4. «Стоп всех процессов» — программа покажет вендорные команды.")
             return
         self.cancel_event.clear()
         self.cdb_dict = {}
@@ -2868,6 +3015,16 @@ class ModernChipGenius:
             return
         self.cancel_event.set()
         self.journal_write("Стоп: запрос отмены активных процедур...")
+
+    # ---------- Стоп всех процессов ----------
+
+    def stop_everything(self):
+        if self.capturing:
+            self.stop_all()
+            return
+        self.cancel_event.set()
+        self.journal_write("Стоп всех процессов: отмена активных операций запрошена.")
+        self.set_statusbar("Все операции остановлены")
 
     # ---------- История устройства ----------
 
@@ -2952,8 +3109,8 @@ class ModernChipGenius:
                 "Полный тест поверхности",
                 f"Диск: {disk['model']} ({disk['gb']} GB)\n\n"
                 "Тест только читает диск — данные НЕ трогаются.\n"
-                "Покажет точную читаемую ёмкость, границу сбоев и среднюю скорость.\n\n"
-                "Запустить? (16 GB — около 3–5 минут)"):
+                "Считает сбойные секторы, процент живой памяти и зоны сбоев.\n\n"
+                "Запустить? (на медленной флешке может идти часами; «Стоп всех процессов» прерывает)"):
             return
         self.cancel_event.clear()
         self.reset_progress()
@@ -2976,6 +3133,86 @@ class ModernChipGenius:
 
             def done():
                 self.journal_write(f"Тест поверхности завершён: {res.get('verdict', '—')}")
+                self.reset_progress()
+                self.on_select()
+            self.root.after(0, done)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    # ---------- Быстрая проверка здоровья ----------
+
+    def quick_check_device(self):
+        sel = self.tree.selection()
+        if not sel:
+            messagebox.showinfo("Нет выбора", "Сначала выберите устройство в списке.")
+            return
+        try:
+            dev = self.devices[int(sel[0])]
+        except (ValueError, IndexError):
+            return
+        disk = dev.get("disk")
+        if not disk:
+            messagebox.showwarning("Нет диска", "Устройство не привязано к диску — проверять нечего.")
+            return
+        if not is_admin():
+            messagebox.showwarning("Нужен Администратор",
+                                   "Проверка здоровья требует прав Администратора.")
+            return
+        if not messagebox.askyesno(
+                "Проверка здоровья памяти",
+                f"Диск: {disk['model']} ({disk['gb']} GB)\n\n"
+                "Быстрый тест: 16 точек по 2 МБ по всему объёму.\n"
+                "Только чтение — данные НЕ трогаются.\n"
+                "Займёт 1–3 минуты (полный тест поверхности — часы).\n\n"
+                "Запустить?"):
+            return
+        self.cancel_event.clear()
+        self.reset_progress()
+
+        def work():
+            handle, err = open_device(disk["id"])
+            if handle is None:
+                self.journal_write(f"Проверка здоровья: нет доступа (Код {err})")
+                self.root.after(0, self.reset_progress)
+                return
+            try:
+                res = quick_health_check(handle, cancel_event=self.cancel_event,
+                                         progress_cb=self.set_progress,
+                                         log_cb=self.journal_write)
+            finally:
+                ctypes.windll.kernel32.CloseHandle(handle)
+            tool, _ = recommend_mptool(dev["vid"], dev.get("chip", ""), dev["pid"])
+            h = res.get("health_pct", 0)
+            sp = res.get("speed", 0)
+            if res.get("stopped"):
+                rec = "тест прерван — запустите снова для полного вердикта"
+            elif h >= 99.5 and res["bad_samples"] == 0:
+                rec = "память живая — перепрошивать НЕ нужно, флешка не доживает"
+                if sp and sp < 5:
+                    rec += (f"; но скорость {sp} МБ/с ниже нормы для USB 2.0 (5–30 МБ/с) — "
+                            f"перепрошивка в {tool} может вернуть скорость, "
+                            "если у памяти ещё есть запас")
+            elif h >= 95:
+                rec = (f"ПЕРЕПРОШИВАТЬ стоит: найдено сбойных точек {res['bad_samples']} из "
+                       f"{res['samples']}. Утилита {tool} переметит плохие блоки — "
+                       "после прошивки флешка прослужит ещё долго")
+            elif h >= 80:
+                rec = (f"перепрошивка в {tool} может помочь частично: деградация памяти заметна "
+                       f"({100 - h}% точек сбойные). После прошивки повторите проверку — "
+                       "если сбойные блоки растут, флешка доживает")
+            else:
+                rec = (f"перепрошивка вряд ли поможет: {100 - h}% проверенных точек сбойные. "
+                       "Память доживает — скопируйте данные и готовьте флешку к списанию")
+            res["recommendation"] = rec
+            res["tool_hint"] = tool
+            if dev.get("ll") is None:
+                dev["ll"] = {}
+            dev["ll"]["quick"] = res
+            self.save_snapshot(dev, "проверка здоровья")
+
+            def done():
+                self.journal_write(f"Проверка здоровья: {res.get('health_pct', '—')}% живых, "
+                                   f"{res.get('speed', '—')} МБ/с — вердикт в отчёте")
                 self.reset_progress()
                 self.on_select()
             self.root.after(0, done)
@@ -3275,7 +3512,7 @@ class ModernChipGenius:
             "Спасение файлов",
             f"Сохранять в: {out_dir}\n\n"
             f"При скорости ~1.3 МБ/с: первые 2 ГБ — около 25 минут,\n"
-            f"весь диск — много часов. «Стоп» прерывает в любой момент.\n\n"
+            f"весь диск — много часов. «Стоп всех процессов» прерывает в любой момент.\n\n"
             f"«Да» — сканировать ВЕСЬ диск, «Нет» — первые 2 ГБ.")
         limit = None if full else 2 * (1024**3)
         self.cancel_event.clear()
@@ -3603,23 +3840,24 @@ class ModernChipGenius:
             [("Сканировать", self.scan),
              ("Копировать отчёт", self.copy_text),
              ("Сохранить JSON", self.save_json),
-             ("Тест поверхности", self.surface_test_device),
+             ("Проверка здоровья", self.quick_check_device),
+             ("Стоп всех процессов", self.stop_everything)],
+            [("Тест поверхности", self.surface_test_device),
              ("Тест записи", self.write_test_device),
              ("Извлечь накопитель", self.eject_device_handler),
-             ("Стоп", self.stop_all)],
-            [("Проверить и подключить", self.reconnect_volume_device),
-             ("Починить загрузочник", self.fix_boot_device),
-             ("Вернуть из бэкапа", self.restore_boot_device),
+             ("Проверить и подключить", self.reconnect_volume_device),
+             ("Починить загрузочник", self.fix_boot_device)],
+            [("Вернуть из бэкапа", self.restore_boot_device),
              ("Восстановить том", self.recover_volume_device),
-             ("Спасение файлов", self.carve_device)],
-            [("Реанимация", self.rescue_device),
-             ("Низкоуровн. формат", self.ll_format_device),
-             ("Захват команд", self.capture_commands),
+             ("Спасение файлов", self.carve_device),
+             ("Реанимация", self.rescue_device),
+             ("Низкоуровн. формат", self.ll_format_device)],
+            [("Захват команд", self.capture_commands),
              ("Запомнить устройство", self.learn_device),
              ("Забыть устройство", self.forget_device),
-             ("История устройства", self.show_history)],
-            [("Маркировка чипов", self.show_marking_guide),
-             ("Открыть прошивку", self.open_firmware),
+             ("История устройства", self.show_history),
+             ("Маркировка чипов", self.show_marking_guide)],
+            [("Открыть прошивку", self.open_firmware),
              ("Диагн. отчёт", self.export_diag),
              ("Обновить базу", lambda: self.update_db_online(silent=False)),
              ("Выгрузить досье", self.export_handoff),
@@ -3806,6 +4044,14 @@ class ModernChipGenius:
                 ))
             self.set_statusbar(f"Готово. Устройств: {len(self.devices)}, "
                                f"флеш-дисков: {len(disks)} — дообследование в фоне")
+            if self.devices:
+                self.tree.selection_set("0")
+                self.live_feed_count = 0
+                self.txt.insert(
+                    tk.END,
+                    "ЖИВОЙ ВЫВОД: все результаты операций будут появляться здесь по мере готовности.\n"
+                    "Выберите устройство в списке — полный отчёт заменит этот поток.\n\n")
+                self.txt.see(tk.END)
             self.probe_gen += 1
             threading.Thread(target=self._deep_probe,
                              args=(self.probe_gen,), daemon=True).start()
@@ -3864,6 +4110,25 @@ class ModernChipGenius:
                 dev["serial"]))
         except Exception:
             pass
+        ui = dev.get("usb_info") or {}
+        parts = [
+            f"ГОТОВО: {dev['name'][:40]}",
+            f"  Порт              : {ui.get('speed') or '—'}",
+            (f"  Declared Power    : {ui.get('max_current')} mA"
+             if ui.get("max_current") else "  Declared Power    : —"),
+            f"  Контроллер        : {dev.get('chip') or '—'}",
+        ]
+        fl = (ll.get("flash") or {}).get("fl_line")
+        if fl:
+            parts.append(f"  Flash ID          : {fl}")
+        if ll.get("real_gb") is not None:
+            parts.append(f"  Реальный объём    : {ll['real_gb']} GB")
+        if ll.get("speed"):
+            parts.append(f"  Скорость          : {ll['speed']}")
+        vd = dev.get("vol_diag") or {}
+        if vd.get("verdict"):
+            parts.append(f"  Том               : {vd['verdict']}")
+        self.journal_write("\n".join(parts))
         sel = self.tree.selection()
         if sel and sel[0] == str(idx):
             self.on_select()
@@ -4014,10 +4279,31 @@ class ModernChipGenius:
         surf = ll.get("surface")
         if surf:
             lines.append(f"Тест поверхности   : {surf.get('verdict', '—')}")
+            if surf.get("health_pct") is not None:
+                lines.append(f"  живая память      : {surf['health_pct']}% из 100%")
+            if surf.get("bad_sectors") is not None:
+                lines.append(f"  сбойных секторов  : {surf['bad_sectors']} "
+                             f"(≈{surf.get('err_gb', 0)} GB)")
             if surf.get("ok_gb") is not None:
-                lines.append(f"  читается: {surf['ok_gb']} GB, сбойных: {surf.get('err_gb', 0)} GB")
+                lines.append(f"  читается: {surf['ok_gb']} GB, "
+                             f"пройдено {surf.get('scanned_pct', '—')}% объёма")
             if surf.get("speed"):
                 lines.append(f"  средняя скорость чтения: {surf['speed']} МБ/с")
+            if surf.get("bad_ranges"):
+                lines.append("  сбойные зоны (% объёма): " +
+                             "; ".join(f"{a}–{b}" for a, b in surf["bad_ranges"]))
+
+        quick = ll.get("quick") if isinstance(ll, dict) else None
+        if quick:
+            lines.append(f"Проверка здоровья  : {quick.get('health_pct', '—')}% точек живые "
+                         f"({quick.get('ok_samples', 0)} из {quick.get('samples', 0)})")
+            if quick.get("speed"):
+                lines.append(f"  средняя скорость  : {quick['speed']} МБ/с")
+            if quick.get("bad_pcts"):
+                lines.append("  сбойные точки (% объёма): " +
+                             "; ".join(str(p) for p in quick["bad_pcts"]))
+            if quick.get("recommendation"):
+                lines.append(f"  ВЕРДИКТ           : {quick['recommendation']}")
 
         if ll.get("probe"):
             lines.append(f"Вендорная команда  : {ll['probe']}")
@@ -4098,6 +4384,7 @@ class ModernChipGenius:
         if not sel:
             return
         self.txt.delete(1.0, tk.END)
+        self.live_feed_count = 0
         try:
             idx = int(sel[0])
             self.txt.insert(tk.END, self.format_report(self.devices[idx]))
