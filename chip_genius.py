@@ -718,6 +718,8 @@ def decode_flash_id(fid_bytes, nand_db):
     if not fid_bytes or all(b == 0x00 or b == 0xFF for b in fid_bytes[:4]):
         return None
     maker_hex = f"{fid_bytes[0]:02X}"
+    if maker_hex == "E5":
+        return None  # E5 — префикс чип-кода Alcor, а не байт производителя NAND
     if maker_hex not in nand_db:
         return None
     maker_name = nand_db[maker_hex]
@@ -792,14 +794,17 @@ def decode_onfi_page(raw):
 
 def detect_alcor_chipcode(raw):
     """Ответ Alcor на вендорную команду — это таблица чип-кода контроллера,
-    а не Flash ID памяти: первые байты E5 xx — код (E512, E419...),
-    дальше повторяющиеся блоки по 16 байт. Возвращает строку кода или None."""
+    а не Flash ID памяти: маркер E5 xx — код (E512, E419...). Маркер бывает
+    не в нулевом байте (например, смещение 4), поэтому сканируем первые
+    8 байт; перед маркером допустимы только пустые байты. Возвращает
+    строку кода или None."""
     if not raw or len(raw) < 32:
         return None
-    if raw[0] != 0xE5:
-        return None
-    if raw[16:32] == raw[0:16]:
-        return f"{raw[0]:02X}{raw[1]:02X}"
+    for i in range(min(8, len(raw) - 2)):
+        if raw[i] == 0xE5:
+            if all(b in (0x00, 0xFF) for b in raw[:i]):
+                return f"{raw[i]:02X}{raw[i+1]:02X}"
+            return None
     return None
 
 
@@ -1411,16 +1416,10 @@ def score_response(raw, nand_db, offsets):
     alcor_cc = detect_alcor_chipcode(raw)
     if alcor_cc:
         # Это конфигурационная таблица Alcor: чип-код E5 xx — контроллер,
-        # а не память. Ищем Flash ID в таблице с офсета 16 и дальше.
-        chip = f"Alcor [чип-код {alcor_cc}]"
+        # а не память. Flash ID в таблице не ищем — там его нет.
+        if not chip:
+            chip = f"Alcor [чип-код {alcor_cc}]"
         score += 4
-        for off in range(16, min(len(raw) - 8, 256)):
-            f = decode_flash_id(raw[off:off + 8], nand_db)
-            if f:
-                flash = f
-                flash["fl_line"] += f" (Alcor-таблица, смещение 0x{off:02X})"
-                score += 5
-                break
     else:
         for off in offsets:
             f = decode_flash_id(raw[off:off + 8], nand_db)
@@ -1428,7 +1427,7 @@ def score_response(raw, nand_db, offsets):
                 flash = f
                 score += 5
                 break
-    if not flash:
+    if not flash and not alcor_cc:
         flash, _ = find_flash_in_dump(raw, nand_db)
         if flash:
             score += 3
@@ -2701,8 +2700,10 @@ def query_lowlevel(drive_path, vid, nand_db, claimed_gb=None):
             if (vid == "058F" or fam_marker == "Alcor Micro"):
                 alcor_code = detect_alcor_chipcode(raw)
                 if alcor_code:
-                    res["chip"] = f"Alcor [чип-код {alcor_code}]"
-                    if res["flash"] and res["flash"].get("maker") == "GigaDevice":
+                    if not res["chip"]:
+                        res["chip"] = f"Alcor [чип-код {alcor_code}]"
+                    if (res["flash"] and res["flash"].get("maker") == "GigaDevice"
+                            and res["flash"].get("fid_hex", "").startswith("E5")):
                         res["flash"] = None  # это код контроллера, а не Flash ID памяти
             if name.startswith("Phison") and len(raw) > 0x96:
                 res["fw"] = f"{raw[0x94]:02X}.{raw[0x95]:02X}.{raw[0x96]:02X}"
@@ -4421,6 +4422,13 @@ class ModernChipGenius:
                 dev["usb_info"] = get_usb_info(vid, pid, did, log_cb=self.journal_write)
             except Exception:
                 pass
+            _ui = dev.get("usb_info") or {}
+            if not _ui.get("port") and did:
+                _m = re.search(r"&0&(\d+)$", did)
+                if _m:
+                    _ui["port"] = int(_m.group(1))
+                    self.journal_write(
+                        f"USB-инфо: порт взят из ID устройства — порт {_m.group(1)}")
             try:
                 dev["bus_desc"] = get_bus_reported_desc(did)
             except Exception:
@@ -4459,11 +4467,16 @@ class ModernChipGenius:
         except Exception:
             pass
         ui = dev.get("usb_info") or {}
+        _p, _s = ui.get("port"), ui.get("speed")
+        port_lbl = (f"порт {_p} · {_s}" if (_p and _s)
+                    else _s or (f"порт {_p}" if _p else "—"))
         parts = [
             f"ГОТОВО: {dev['name'][:40]}",
-            f"  Порт              : {ui.get('speed') or '—'}",
+            f"  Порт              : {port_lbl}",
             (f"  Declared Power    : {ui.get('max_current')} mA"
-             if ui.get("max_current") else "  Declared Power    : —"),
+             if ui.get("max_current")
+             else ("  Declared Power    : — (устройство нашлось, ток не сообщён)"
+                   if _p else "  Declared Power    : — (хабы SetupAPI недоступны)")),
             f"  Контроллер        : {dev.get('chip') or '—'}",
         ]
         fl = (ll.get("flash") or {}).get("fl_line")
@@ -4535,10 +4548,15 @@ class ModernChipGenius:
         ui = d.get("usb_info") or {}
         cur = ui.get("max_current")
         speed = ui.get("speed")
-        lines.append(f"USB-порт           : {speed or '— (хаб не найден)'}")
-        if ui.get("port"):
-            lines.append(f"Порт хаба          : {ui['port']}")
-        lines.append(f"Declared Power     : {cur} mA" if cur else "Declared Power     : —")
+        port_txt = (f"порт {ui['port']}" + (f" · {speed}" if speed else "")
+                    if ui.get("port") else speed or "— (хаб не найден)")
+        lines.append(f"USB-порт           : {port_txt}")
+        if cur:
+            lines.append(f"Declared Power     : {cur} mA")
+        else:
+            lines.append("Declared Power     : — (хабы SetupAPI недоступны)"
+                         if not ui.get("port") else
+                         "Declared Power     : — (устройство нашлось, ток не сообщён)")
 
         for v in d.get("volumes") or []:
             lines.append(f"Том                : {v['drive']} {v['fs']}, "
