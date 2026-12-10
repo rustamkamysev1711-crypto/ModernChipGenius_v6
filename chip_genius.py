@@ -45,7 +45,7 @@ REMOTE_PATCH_URL = (
     "https://raw.githubusercontent.com/rustamkamyshev1711-crypto/"
     "ModernChipGenius_v6/main/patch.json"
 )
-APP_VERSION = "8.15"
+APP_VERSION = "8.18"
 PATCH_FORMAT = 1
 
 
@@ -749,6 +749,32 @@ def decode_flash_id(fid_bytes, nand_db):
             "fl_line": fl}
 
 
+def decode_onfi_page(raw):
+    """Разбирает ONFI-страницу параметров (256 байт): производитель,
+    модель, геометрия, ёмкость. Возвращает (line, info) или None."""
+    if not raw or len(raw) < 96 or raw[:4] != b"ONFI":
+        return None
+    mfr = raw[32:44].decode("ascii", errors="replace").strip()
+    model = raw[44:64].decode("ascii", errors="replace").strip()
+    jedec = raw[64]
+    bytes_per_page = int.from_bytes(raw[80:84], "little")
+    pages_per_block = int.from_bytes(raw[84:88], "little")
+    blocks_per_lun = int.from_bytes(raw[88:92], "little")
+    luns_per_ce = raw[92] or 1
+    ce_count = raw[93] or 1
+    bits = (raw[95] >> 1) & 0x07
+    cell = {0: "SLC", 1: "MLC", 2: "TLC", 3: "QLC"}.get(bits, "NAND")
+    total = bytes_per_page * pages_per_block * blocks_per_lun * luns_per_ce * ce_count
+    gb = total / (1024**3)
+    line = (f"ONFI: {mfr or '—'} {model or ''} [JEDEC 0x{jedec:02X}] [{cell}] "
+            f"стр. {bytes_per_page} Б, блок {pages_per_block} стр., "
+            f"блоков/LUN {blocks_per_lun}, CE {ce_count} "
+            f"-> Total Capacity = {gb:.1f}GB")
+    info = {"maker": mfr or f"JEDEC 0x{jedec:02X}", "cell": cell,
+            "capacity": f"{gb:.1f}GB", "fid_hex": f"ONFI-{jedec:02X}"}
+    return line, info
+
+
 def find_flash_in_dump(raw, nand_db):
     if not raw:
         return None, None
@@ -815,7 +841,6 @@ def detect_family_by_inquiry(inq):
 
 RAW_PATH_PREFIX = "\\\\.\\"
 
-
 GENERIC_READ = 0x80000000
 GENERIC_WRITE = 0x40000000
 FILE_SHARE_READ = 0x00000001
@@ -878,6 +903,23 @@ class DEVPROPKEY(ctypes.Structure):
     _fields_ = [("fmtid", GUID), ("pid", wintypes.DWORD)]
 
 
+DIGCF_PRESENT = 0x00000002
+DIGCF_DEVICEINTERFACE = 0x00000010
+
+
+class SP_DEVICE_INTERFACE_DATA(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.DWORD),
+                ("InterfaceClassGuid", GUID),
+                ("Flags", wintypes.DWORD),
+                ("Reserved", ctypes.c_size_t)]
+
+
+class SP_DEVICE_INTERFACE_DETAIL_DATA_W(ctypes.Structure):
+    _pack_ = 1
+    _fields_ = [("cbSize", wintypes.DWORD),
+                ("DevicePath", ctypes.c_wchar * 1)]
+
+
 def _make_guid(s):
     h = s.replace("-", "")
     g = GUID()
@@ -887,6 +929,52 @@ def _make_guid(s):
     for i in range(8):
         g.data4[i] = int(h[16 + i * 2:18 + i * 2], 16)
     return g
+
+
+def enumerate_hub_interfaces(log_cb=None):
+    """Перечисляет пути интерфейсов ВСЕХ USB-хабов через SetupAPI.
+    Работает всегда, в отличие от CM_Get_Device_Interface_List,
+    который на некоторых системах отдаёт пустой список (CM=0)."""
+    if log_cb is None:
+        log_cb = log_file
+    setupapi = ctypes.windll.setupapi
+    g = _make_guid(GUID_DEVINTERFACE_USB_HUB)
+    hdev = setupapi.SetupDiGetClassDevsW(
+        ctypes.byref(g), None, None, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE)
+    if hdev in (-1, 0xFFFFFFFFFFFFFFFF, None):
+        log_cb("USB-инфо: SetupDiGetClassDevs не открыл список хабов")
+        return []
+    paths = []
+    try:
+        idx = 0
+        while True:
+            di = SP_DEVICE_INTERFACE_DATA()
+            di.cbSize = ctypes.sizeof(SP_DEVICE_INTERFACE_DATA)
+            if not setupapi.SetupDiEnumDeviceInterfaces(
+                    hdev, None, ctypes.byref(g), idx, ctypes.byref(di)):
+                break
+            need = wintypes.DWORD(0)
+            setupapi.SetupDiGetDeviceInterfaceDetailW(
+                hdev, ctypes.byref(di), None, 0, ctypes.byref(need), None)
+            if not need.value:
+                idx += 1
+                continue
+            buf = ctypes.create_string_buffer(need.value)
+            dd = SP_DEVICE_INTERFACE_DETAIL_DATA_W()
+            dd.cbSize = 6  # pack(1): 4 байта cbSize + 2 байта первого WCHAR
+            ok = setupapi.SetupDiGetDeviceInterfaceDetailW(
+                hdev, ctypes.byref(di), ctypes.byref(dd), need.value,
+                ctypes.byref(need), None)
+            if ok:
+                path = ctypes.wstring_at(ctypes.addressof(dd) + 4)
+                if path:
+                    paths.append(path)
+            idx += 1
+    finally:
+        setupapi.SetupDiDestroyDeviceInfoList(hdev)
+    if not paths:
+        log_cb("USB-инфо: интерфейсы хабов SetupAPI не нашёл")
+    return paths
 
 
 # ---------- Подсказки к кнопкам ----------
@@ -920,6 +1008,9 @@ class ToolTip:
 
 
 TOOLTIPS = {
+    "Полный опрос": "Перебирает ~176 вендорных команд по опкодам 0xB0–0xFF — попытка вытащить "
+                    "Flash ID с контроллера, чьё семейство неизвестно. Безвредно: данные не "
+                    "трогаются. Если ответов нет — контроллер отдаёт Flash ID только в MP-режиме.",
     "Сканировать": "Пересканирует USB: находит устройства, привязывает к ним диски. Полные данные "
                    "(контроллер, Flash ID, скорость) приходят в фоне через несколько секунд.",
     "Копировать отчёт": "Копирует отчёт в буфер обмена И предлагает сохранить его в файл .txt — "
@@ -1109,130 +1200,71 @@ def read_capacity(handle):
     return last_lba, block_size
 
 
-# ---------- USB-порт и Declared Power через хаб ----------
-
-def _cm_get_address(devinst):
-    cfg = ctypes.windll.cfgmgr32
-    val = wintypes.DWORD(0)
-    size = wintypes.DWORD(4)
-    ok = cfg.CM_Get_DevNode_Registry_PropertyW(devinst, wintypes.ULONG(CM_DRP_ADDRESS),
-                                               None, ctypes.byref(val),
-                                               ctypes.byref(size), 0)
-    return val.value if ok == 0 else None
-
+# ---------- USB-порт и Declared Power через SetupAPI ----------
 
 def get_usb_info(vid, pid, did=None, log_cb=None):
-    """Скорость шины (bcdUSB) и максимальный ток (bMaxPower) через хаб.
-    Путь к интерфейсу хаба даёт сама Windows через CM_Get_Device_Interface_ListW —
-    без ручной сборки строки. Каждый шаг логируется с кодом ошибки —
-    и в журнал программы, и в файловый лог."""
+    """Скорость шины и максимальный ток: перечисляем все хабы через SetupAPI
+    и на каждом опрашиваем порты 1–32, пока не найдём устройство с нашим VID:PID."""
     if log_cb is None:
         log_cb = log_file
     result = {"speed": None, "max_current": None, "port": None}
-    if not did:
-        return result
-    cfg = ctypes.windll.cfgmgr32
     kernel32 = ctypes.windll.kernel32
-    devinst = ctypes.c_ulong(0)
-    if cfg.CM_Locate_DevNodeW(ctypes.byref(devinst), did, 0) != 0:
-        log_cb(f"USB-инфо: устройство не найдено в дереве ({did})")
-        return result
     kernel32.CreateFileW.restype = wintypes.HANDLE
+    vid_i, pid_i = int(vid, 16), int(pid, 16)
 
-    def hub_interface_path(dev_id):
-        """Путь к интерфейсу хаба от самой Windows — без ручной сборки строки."""
-        g = _make_guid(GUID_DEVINTERFACE_USB_HUB)
-        size = wintypes.ULONG(0)
-        ret = cfg.CM_Get_Device_Interface_List_SizeW(
-            ctypes.byref(size), ctypes.byref(g), dev_id, 0)
-        if ret != 0 or not size.value:
-            log_cb(f"USB-инфо: интерфейсов хаба у {dev_id[:40]} нет (CM={ret})")
-            return None
-        buf = ctypes.create_unicode_buffer(size.value)
-        ret = cfg.CM_Get_Device_Interface_ListW(
-            ctypes.byref(g), dev_id, buf, size.value, 0)
-        if ret != 0 or not buf.value:
-            log_cb(f"USB-инфо: список интерфейсов не получен (CM={ret})")
-            return None
-        return buf.value
-
-    hub = None
-    node = devinst
-    for level in range(1, 7):
-        parent = ctypes.c_ulong(0)
-        if cfg.CM_Get_Parent(ctypes.byref(parent), node, 0) != 0:
-            log_cb(f"USB-инфо: цепочка предков кончилась на уровне {level}")
-            break
-        buf = ctypes.create_unicode_buffer(512)
-        if cfg.CM_Get_Device_IDW(parent, buf, 512, 0) != 0:
-            break
-        hub_path = hub_interface_path(buf.value)
-        if not hub_path:
-            node = parent
-            continue
-        h = kernel32.CreateFileW(hub_path, GENERIC_READ | GENERIC_WRITE,
+    def open_hub(path):
+        h = kernel32.CreateFileW(path, GENERIC_READ | GENERIC_WRITE,
                                  FILE_SHARE_READ | FILE_SHARE_WRITE, None,
                                  OPEN_EXISTING, 0, None)
         if h in (INVALID_HANDLE_VALUE, 0xFFFFFFFFFFFFFFFF):
-            h = kernel32.CreateFileW(hub_path, GENERIC_READ,
+            h = kernel32.CreateFileW(path, GENERIC_READ,
                                      FILE_SHARE_READ | FILE_SHARE_WRITE, None,
                                      OPEN_EXISTING, 0, None)
-        if h not in (INVALID_HANDLE_VALUE, 0xFFFFFFFFFFFFFFFF):
-            hub = h
-            break
-        log_cb(f"USB-инфо: хаб {buf.value} найден, но не открылся "
-               f"(Код {ctypes.GetLastError()})")
-        node = parent
-    if hub is None:
-        log_cb("USB-инфо: интерфейс хаба не открылся ни на одном уровне предков")
-        return result
-    try:
-        def get_desc(portn, wvalue, length):
-            req = ctypes.create_string_buffer(12 + length)
-            ctypes.memmove(req, ctypes.byref(wintypes.DWORD(portn)), 4)
-            setup = bytes([0x80, 0x06, wvalue & 0xFF, (wvalue >> 8) & 0xFF,
-                           0x00, 0x00, length & 0xFF, (length >> 8) & 0xFF])
-            ctypes.memmove(ctypes.byref(req, 4), setup, 8)
-            ret = wintypes.DWORD(0)
-            ok = kernel32.DeviceIoControl(
-                hub, IOCTL_USB_GET_DESCRIPTOR_FROM_NODE_CONNECTION,
-                req, 12 + length, req, 12 + length, ctypes.byref(ret), None)
-            if not ok:
-                return None
-            return req.raw[12:12 + ret.value]
+        return None if h in (INVALID_HANDLE_VALUE, 0xFFFFFFFFFFFFFFFF) else h
 
-        vid_i, pid_i = int(vid, 16), int(pid, 16)
-        found_port = None
-        dev_desc = None
-        for p in range(1, 33):
-            d = get_desc(p, 0x0100, 18)
-            if d and len(d) >= 12:
-                if (d[8] | (d[9] << 8)) == vid_i and (d[10] | (d[11] << 8)) == pid_i:
-                    found_port = p
-                    dev_desc = d
-                    break
-        if found_port is None:
-            log_cb(f"USB-инфо: хаб открыт, но устройство {vid}:{pid} не найдено на портах 1–32")
-            return result
-        result["port"] = found_port
-        cfg_desc = get_desc(found_port, 0x0200, 64)
-        bcd_usb = 0
-        if dev_desc and len(dev_desc) >= 10:
-            bcd_usb = dev_desc[8] | (dev_desc[9] << 8)
-            if bcd_usb >= 0x0320:
-                result["speed"] = "USB 3.2 (SuperSpeed+, до 20 Гбит/с)"
-            elif bcd_usb >= 0x0310:
-                result["speed"] = "USB 3.1 (SuperSpeed+, до 10 Гбит/с)"
-            elif bcd_usb >= 0x0300:
-                result["speed"] = "USB 3.0 (SuperSpeed, до 5 Гбит/с)"
-            else:
-                result["speed"] = "USB 2.0 (High-Speed, до 480 Мбит/с)"
-        if cfg_desc and len(cfg_desc) >= 9:
-            mult = 8 if bcd_usb >= 0x0300 else 2
-            result["max_current"] = cfg_desc[8] * mult
-        return result
-    finally:
-        kernel32.CloseHandle(hub)
+    def get_desc(hub, portn, wvalue, length):
+        req = ctypes.create_string_buffer(12 + length)
+        ctypes.memmove(req, ctypes.byref(wintypes.DWORD(portn)), 4)
+        setup = bytes([0x80, 0x06, wvalue & 0xFF, (wvalue >> 8) & 0xFF,
+                       0x00, 0x00, length & 0xFF, (length >> 8) & 0xFF])
+        ctypes.memmove(ctypes.byref(req, 4), setup, 8)
+        ret = wintypes.DWORD(0)
+        if not kernel32.DeviceIoControl(
+                hub, IOCTL_USB_GET_DESCRIPTOR_FROM_NODE_CONNECTION,
+                req, 12 + length, req, 12 + length, ctypes.byref(ret), None):
+            return None
+        return req.raw[12:12 + ret.value]
+
+    for hub_path in enumerate_hub_interfaces(log_cb):
+        hub = open_hub(hub_path)
+        if hub is None:
+            log_cb(f"USB-инфо: хаб …{hub_path[-48:]} не открылся (Код {ctypes.GetLastError()})")
+            continue
+        try:
+            for p in range(1, 33):
+                d = get_desc(hub, p, 0x0100, 18)
+                if d and len(d) >= 12:
+                    if (d[8] | (d[9] << 8)) == vid_i and (d[10] | (d[11] << 8)) == pid_i:
+                        result["port"] = p
+                        cfg = get_desc(hub, p, 0x0200, 64)
+                        bcd_usb = d[2] | (d[3] << 8)
+                        if bcd_usb >= 0x0320:
+                            result["speed"] = "USB 3.2 (SuperSpeed+, до 20 Гбит/с)"
+                        elif bcd_usb >= 0x0310:
+                            result["speed"] = "USB 3.1 (SuperSpeed+, до 10 Гбит/с)"
+                        elif bcd_usb >= 0x0300:
+                            result["speed"] = "USB 3.0 (SuperSpeed, до 5 Гбит/с)"
+                        else:
+                            result["speed"] = "USB 2.0 (High-Speed, до 480 Мбит/с)"
+                        if cfg and len(cfg) >= 8:
+                            mult = 8 if bcd_usb >= 0x0300 else 2
+                            result["max_current"] = cfg[7] * mult
+                        log_cb(f"USB-инфо: устройство найдено на хабе …{hub_path[-48:]}, порт {p}")
+                        return result
+        finally:
+            kernel32.CloseHandle(hub)
+    log_cb(f"USB-инфо: устройство {vid}:{pid} не найдено ни на одном хабе (порты 1–32)")
+    return result
 
 
 # ---------- Имя от контроллера и тома ----------
@@ -1281,18 +1313,33 @@ def get_volume_details(drive_letters):
     return out
 
 
-# ---------- Пул вендорных команд ----------
+# ---------- Пул вендорных команд (ChipGenius-стиль) ----------
 
 VENDOR_CDB_POOL = [
+    # Phison: 0xEC — GetInfo (F/W, модель, Flash ID) — публично известная команда,
+    # тот же класс, что использует оригинальный ChipGenius.
+    ("Phison EC-Info", [0xEC, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x01],
+     (0, 0x0E, 0x10, 0x14, 0x1C, 0x20)),
+    ("Phison EC-Flash", [0xEC, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x03],
+     (0, 0x0E, 0x10, 0x14, 0x1C, 0x20)),
     ("Phison #1", [0x06, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0, 0x10)),
     ("Phison #2", [0x06, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02], (0, 0x10)),
     ("Phison #3", [0x06, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0, 0x10)),
+    # SMI: семейство 0xF0 с подкомандами.
     ("SMI #1", [0xF0, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0,)),
+    ("SMI #2", [0xF0, 0x21, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0,)),
+    ("SMI #3", [0xF0, 0x25, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0,)),
+    # Alcor: 0x06 с подкомандами 00/02/03.
     ("Alcor #1", [0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00], (0,)),
     ("Alcor #2", [0x06, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00], (0,)),
     ("Alcor #3", [0x06, 0x02, 0x21, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00], (0,)),
+    # Chipsbank / Innostor / прочие: опкоды-кандидаты, неподдерживаемые
+    # контроллер просто отклоняет — опрос безвреден.
     ("Chipsbank #1", [0xCB, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00], (0,)),
-    ("Innostor #1", [0xEC, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0,)),
+    ("Innostor EC-Info", [0xEC, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0,)),
+    ("Innostor #2", [0x9A, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0,)),
+    ("Innostor #3", [0xE0, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0,)),
+    ("Innostor #4", [0xF8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0,)),
     ("USBest #1", [0x13, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00], (0,)),
     ("Skymedi #1", [0x0D, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00], (0,)),
     ("FirstChip #1", [0xCF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00], (0,)),
@@ -1340,6 +1387,13 @@ def score_response(raw, nand_db, offsets):
     printable = sum(1 for b in raw[:64] if 32 <= b <= 126)
     if printable > 16:
         score += 2
+    onfi = decode_onfi_page(raw)
+    if onfi:
+        line, info = onfi
+        flash = {"fid_hex": info["fid_hex"], "maker": info["maker"],
+                 "cell_type": info["cell"], "density": info["capacity"],
+                 "fl_line": line}
+        return score + 10, chip, flash, raw
     return score, chip, flash, raw
 
 
@@ -1376,6 +1430,46 @@ def probe_vendor_commands(handle, nand_db, prefer_vid=None,
             best = (score, chip, flash, ok_raw, name)
         if flash and chip:
             break
+    return best
+
+
+# ---------- Полный опрос (поиск Flash ID brute-force) ----------
+
+FULL_SWEEP_OPCODES = [0x06, 0x0D, 0x13, 0x9A, 0xCF, 0xCB, 0xEC, 0xF0, 0xF8, 0xE0]
+FULL_SWEEP_OPCODES += [op for op in range(0xB0, 0x100) if op not in FULL_SWEEP_OPCODES]
+
+
+def probe_full_sweep(handle, nand_db, cancel_event=None, progress_cb=None, log_cb=None):
+    """Широкий опрос: перебирает вендорные опкоды 0xB0–0xFF и ключевые
+    опкоды известных семейств с подкомандами 0x00/0x20. Каждый запрос
+    безвреден — неподдерживаемый опкод контроллер отклоняет.
+    Останавливается досрочно, если найдены и контроллер, и Flash ID."""
+    subs = (0x00, 0x20)
+    total_cmds = len(FULL_SWEEP_OPCODES) * len(subs)
+    done = 0
+    best = {"score": 0, "chip": None, "flash": None, "raw": None, "src": None}
+    for op in FULL_SWEEP_OPCODES:
+        if cancel_event is not None and cancel_event.is_set():
+            break
+        for sub in subs:
+            done += 1
+            if progress_cb:
+                progress_cb(done * 100 / total_cmds,
+                            f"Полный опрос: {done} из {total_cmds} команд")
+            cdb = [op, sub] + [0] * 9 + [0x01]
+            raw = send_raw_cdb(handle, cdb, 512, timeout=3, retries=1)
+            if not raw:
+                continue
+            sc, chip, flash, ok_raw = score_response(
+                raw, nand_db, (0, 0x0E, 0x10, 0x14, 0x1C, 0x20))
+            if sc > best["score"]:
+                best = {"score": sc, "chip": chip, "flash": flash, "raw": ok_raw,
+                        "src": f"опкод 0x{op:02X}, подкоманда 0x{sub:02X}"}
+                if log_cb:
+                    log_cb(f"Полный опрос: ответ на 0x{op:02X}/0x{sub:02X} (score {sc})")
+                if chip and flash:
+                    log_cb("Полный опрос: контроллер и Flash ID найдены — досрочно завершаю")
+                    return best
     return best
 
 
@@ -1487,25 +1581,32 @@ def check_real_capacity(handle, probe_pct=(10, 50, 90)):
     if not total or total <= 0:
         return {"verdict": "размер не определён"}
     results = []
-    bad = 0
+    errors = 0
+    blank = 0
     for pct in probe_pct:
         offset = int(total * pct / 100)
         offset -= offset % 512
         data = read_sector(handle, offset)
         if data is None:
             results.append(f"{pct}%: ОШИБКА чтения")
-            bad += 1
+            errors += 1
         elif all(b in (0x00, 0xFF) for b in data):
             results.append(f"{pct}%: пусто (0x00/0xFF)")
-            bad += 1
+            blank += 1
         else:
             results.append(f"{pct}%: OK")
-    if bad == len(probe_pct):
-        verdict = "флешка не отдаёт данные — канал данных мёртв или переразметка"
-    elif bad:
-        verdict = "вероятен фейковый объём: данные читаются не по всему объёму"
+    if errors == len(probe_pct):
+        verdict = "флешка не отдаёт данные — канал данных мёртв или контроллер висит"
+    elif blank == len(probe_pct):
+        verdict = ("диск пуст: читается без ошибок, но залит нулями/FF — "
+                   "данных нет; «Восстановить том» вернёт флешку в строй")
+    elif errors:
+        verdict = "вероятен фейковый объём: часть объёма не читается"
+    elif blank:
+        verdict = (f"диск частично пуст: {blank} из {len(probe_pct)} точек — "
+                   "нули/FF без ошибок чтения")
     else:
-        verdict = "секторы по всему объёму читаются"
+        verdict = "секторы по всему объёму читаются с данными"
     return {"verdict": verdict, "details": results,
             "claimed_gb": round(total / (1024**3), 2)}
 
@@ -1542,15 +1643,22 @@ def check_partitions(handle):
         return {"verdict": "MBR есть, но записей разделов нет — разметка сбита"}
     entries = []
     covered = 0
+    garbage = False
+    total = get_disk_size(handle)
     for ptype, lba, size in parts:
         name = PART_TYPES.get(ptype, f"неизвестный тип 0x{ptype:02X}")
         gb = size * 512 / (1024**3)
-        entries.append(f"  тип {name}: начало LBA {lba}, размер {gb:.2f} GB")
+        line = f"  тип {name}: начало LBA {lba}, размер {gb:.2f} GB"
+        if total and (lba + size) > total // 512 + 16:
+            line += " ← МУСОРНАЯ запись: выходит за пределы диска"
+            garbage = True
+        entries.append(line)
         end = lba + size
         if end > covered:
             covered = end
-    total = get_disk_size(handle)
     verdict = f"разделов: {len(parts)}"
+    if garbage:
+        verdict += "; таблица разделов битая (записи за пределами диска) — «Восстановить том»"
     if total and covered:
         total_sec = total // 512
         if covered < total_sec * 0.9:
@@ -2145,7 +2253,7 @@ def rescan_and_attach(disk_index, drive_path, log_cb):
                     if fs_sectors:
                         if size and fs_sectors > size:
                             steps.append(("Сверка", f"том длиннее раздела "
-                                         f"({fs_sectors * 512 / (1024**3):.2f} GB) — согласую MBR"))
+                                          f"({fs_sectors * 512 / (1024**3):.2f} GB) — согласую MBR"))
                             new_pt = 0x07 if kind == "exFAT" else 0x0C
                             if write_sector(handle, 0, build_mbr(base, base + fs_sectors, new_pt)):
                                 steps.append(("MBR", "переписан под длину тома"))
@@ -2153,7 +2261,7 @@ def rescan_and_attach(disk_index, drive_path, log_cb):
                                 steps.append(("MBR", "запись не прошла — «Реанимация», потом повтор"))
                         else:
                             steps.append(("Сверка", f"длина тома {fs_sectors * 512 / (1024**3):.2f} GB — "
-                                         "раздел её накрывает, порядок"))
+                                          "раздел её накрывает, порядок"))
     finally:
         ctypes.windll.kernel32.CloseHandle(handle)
 
@@ -2222,7 +2330,7 @@ def eject_usb_device(did):
     vtype = wintypes.DWORD(0)
     ret = cfg.CM_Request_Device_EjectW(devinst, ctypes.byref(vtype),
                                        veto, 260, 0)
-    if ret == CR_SUCCESS:
+    if ret == 0:
         return True, "OK: устройство отключено — можно вынимать"
     if ret == 0x19:  # CR_REMOVE_ABORTED
         return False, f"Windows не дала извлечь (кто-то держит файл): {veto.value}"
@@ -2392,23 +2500,20 @@ def carve_files(handle, output_dir, limit_bytes, cancel_event=None,
 
 # ---------- Пересброс USB-порта (реанимация) ----------
 
-CR_SUCCESS = 0
-
-
 def reset_usb_port(pnp_device_id):
     try:
         cfg = ctypes.windll.cfgmgr32
         devinst = ctypes.c_ulong(0)
         pid = pnp_device_id or ""
         ret = cfg.CM_Locate_DevNodeW(ctypes.byref(devinst), pid, 0)
-        if ret != CR_SUCCESS:
+        if ret != 0:
             return f"устройство не найдено (CR={ret})"
         ret = cfg.CM_Disable_DevNode(devinst, None, None, 0)
-        if ret != CR_SUCCESS:
+        if ret != 0:
             return f"не удалось отключить (CR={ret})"
         time.sleep(2.0)
         ret = cfg.CM_Enable_DevNode(devinst, 0)
-        if ret != CR_SUCCESS:
+        if ret != 0:
             return f"отключено, но не включено (CR={ret}) — перетыкните флешку вручную"
         return "OK: USB-устройство перезапущено"
     except Exception as e:
@@ -2534,12 +2639,26 @@ def query_lowlevel(drive_path, vid, nand_db, claimed_gb=None):
                 res["chip"] = chip
             if flash:
                 res["flash"] = flash
+            if not res["flash"] and name.startswith("Phison EC"):
+                # Ответ Phison на 0xEC: Flash ID в типовых позициях —
+                # перебираем смещения, как это делает ChipGenius.
+                for off in (0x0E, 0x10, 0x14, 0x1C, 0x20, 0x2A, 0x30):
+                    if len(raw) < off + 4:
+                        continue
+                    f = decode_flash_id(raw[off:off + 8], nand_db)
+                    if f:
+                        res["flash"] = f
+                        res["flash"]["fl_line"] += (f" (Phison EC, смещение 0x{off:02X})")
+                        break
             if name.startswith("Phison") and len(raw) > 0x96:
                 res["fw"] = f"{raw[0x94]:02X}.{raw[0x95]:02X}.{raw[0x96]:02X}"
                 if len(raw) > 0xA0 and raw[0xA0] in (0x01, 0xA5):
                     res["chip"] = f"{res['chip'] or 'Phison'} [Boot Mode]"
             if res["chip"] and res["flash"]:
                 break
+
+        if res["probe"] and not res["flash"]:
+            res["probe"] += " — Flash ID контроллер в этом режиме не отдаёт; нужен MP-режим"
 
         try:
             r1, r2 = benchmark_read(handle)
@@ -2785,7 +2904,6 @@ def apply_patch_file(app, path):
     else:
         report.append("кодовых правок применено: 0")
     return report
-
 # ---------- Приложение ----------
 
 class ModernChipGenius:
@@ -3881,6 +3999,66 @@ class ModernChipGenius:
 
         threading.Thread(target=work, daemon=True).start()
 
+    # ---------- Полный опрос (поиск Flash ID) ----------
+
+    def full_probe_device(self):
+        sel = self.tree.selection()
+        if not sel:
+            messagebox.showinfo("Нет выбора", "Сначала выберите устройство в списке.")
+            return
+        try:
+            dev = self.devices[int(sel[0])]
+        except (ValueError, IndexError):
+            return
+        disk = dev.get("disk")
+        if not disk:
+            messagebox.showwarning("Нет диска", "Устройство не привязано к диску — опрашивать нечего.")
+            return
+        if not is_admin():
+            messagebox.showwarning("Нужен Администратор", "Полный опрос требует прав Администратора.")
+            return
+        if not messagebox.askyesno(
+                "Полный опрос (поиск Flash ID)",
+                f"Устройство: {dev['name']}\n\n"
+                "Переберёт ~176 вендорных команд (1–10 минут).\n"
+                "Все запросы безвредны: данные не трогаются, неподдерживаемые\n"
+                "команды контроллер отклоняет.\n\n"
+                "Ищет: имя контроллера, Flash ID, ONFI-страницу.\n"
+                "Останавливается досрочно при находке.\n\n"
+                "Запустить?"):
+            return
+        self.cancel_event.clear()
+        self.reset_progress()
+
+        def work():
+            handle, err = open_device(disk["id"])
+            if handle is None:
+                self.journal_write(f"Полный опрос: нет доступа (Код {err})")
+                self.root.after(0, self.reset_progress)
+                return
+            try:
+                best = probe_full_sweep(handle, self.db.get("nand_vendors", {}),
+                                        cancel_event=self.cancel_event,
+                                        progress_cb=self.set_progress,
+                                        log_cb=self.journal_write)
+            finally:
+                ctypes.windll.kernel32.CloseHandle(handle)
+            if dev.get("ll") is None:
+                dev["ll"] = {}
+            dev["ll"]["full_probe"] = best
+            if best.get("chip"):
+                dev["ll"]["chip"] = best["chip"]
+            if best.get("flash"):
+                dev["ll"]["flash"] = best["flash"]
+
+            def done():
+                self.journal_write("Полный опрос завершён — отчёт обновлён.")
+                self.reset_progress()
+                self.on_select()
+            self.root.after(0, done)
+
+        threading.Thread(target=work, daemon=True).start()
+
     # ---------- Низкоуровневое форматирование ----------
 
     def ll_format_device(self):
@@ -3965,6 +4143,7 @@ class ModernChipGenius:
              ("Восстановить том", self.recover_volume_device),
              ("Спасение файлов", self.carve_device),
              ("Реанимация", self.rescue_device),
+             ("Полный опрос", self.full_probe_device),
              ("Низкоуровн. формат", self.ll_format_device)],
             [("Захват команд", self.capture_commands),
              ("Запомнить устройство", self.learn_device),
@@ -4486,6 +4665,22 @@ class ModernChipGenius:
             for name, res in rescue:
                 lines.append(f"  {name:<22}: {res}")
 
+        fp = ll.get("full_probe") if isinstance(ll, dict) else None
+        if fp:
+            lines.append("-" * 76)
+            lines.append("ПОЛНЫЙ ОПРОС (ПОИСК FLASH ID):")
+            if fp.get("src"):
+                lines.append(f"  ответ              : {fp['src']} (score {fp.get('score', 0)})")
+            if fp.get("chip"):
+                lines.append(f"  контроллер         : {fp['chip']}")
+            if fp.get("flash"):
+                lines.append(f"  Flash ID           : {fp['flash'].get('fl_line', '—')}")
+            if fp.get("raw"):
+                lines.append("  Dump (64 байта)    : " + " ".join(f"{b:02X}" for b in fp["raw"][:64]))
+            if not fp.get("src"):
+                lines.append("  ответов нет        : контроллер не отдаёт Flash ID через SCSI — "
+                             "доступен только через MP-утилиту (нативный режим прошивки)")
+
         lines += ["-" * 76,
                   f"Рекомендуемая утилита: {d['tool']}",
                   f"Где скачать          : {d.get('tool_src', SEARCH_HINT)}",
@@ -4632,4 +4827,5 @@ if __name__ == "__main__":
     root = tk.Tk()
     app = ModernChipGenius(root)
     root.mainloop()
+
 
