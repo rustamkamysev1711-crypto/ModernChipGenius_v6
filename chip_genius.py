@@ -40,11 +40,12 @@ REMOTE_DB_URL = (
 )
 UPDATE_INTERVAL_DAYS = 7
 HANDOFF_UPLOAD_URL = "https://0x0.st"
+BESTFREE_REPAIR_URL = "https://www.bestfree.ru/article/device/flash-repair.php"
 REMOTE_PATCH_URL = (
     "https://raw.githubusercontent.com/rustamkamyshev1711-crypto/"
     "ModernChipGenius_v6/main/patch.json"
 )
-APP_VERSION = "8.14"
+APP_VERSION = "8.15"
 PATCH_FORMAT = 1
 
 
@@ -171,6 +172,7 @@ PID_TOOLS_DB = {
     "1908:0225": "Сборная флешка: смотрите маркировку чипов кнопкой «Маркировка чипов»",
     "03EB:0000": "Atmel: USB-MSC микроконтроллер — перепрошиванию MP-утилитой не подлежит",
     "1221:0000": "Сборная флешка: по маркировке чипов определяйте контроллер",
+    "C0F4:02E0": "Составное устройство — MP-утилита флешек не нужна; ищите отдельный том накопителя в списке",
 }
 
 VID_TOOLS_DB = {
@@ -210,7 +212,9 @@ VID_TOOLS_DB = {
     "066F": "SIGMATEL: сборные MP3/флеш",
 }
 
-SEARCH_HINT = "Где взять: usbdev.ru (раздел «Файлы»), flashboot.ru — поиск по VID/PID или тегу контроллера"
+SEARCH_HINT = ("Где взять: usbdev.ru (раздел «Файлы»), flashboot.ru — поиск по VID/PID "
+               "или тегу контроллера, bestfree.ru — база VID:PID с карточками утилит: "
+               + BESTFREE_REPAIR_URL)
 
 
 def recommend_mptool(vid, chip_str, pid=None):
@@ -266,6 +270,7 @@ FIRMWARE_LINKS_DB = {
 FIRMWARE_LINKS_FALLBACK = [
     ("usbdev.ru — поиск по VID/PID", "https://www.usbdev.ru/"),
     ("flashboot.ru — база флешек и утилит", "https://flashboot.ru/"),
+    ("bestfree.ru — база VID:PID с карточками утилит", BESTFREE_REPAIR_URL),
 ]
 
 
@@ -488,6 +493,13 @@ CHIP_INFO_DB = {
                            "или проверьте маркировку чипов",
         "fw": "Boot",
     },
+    "C0F4:02E0": {
+        "controller_vendor": "Composite device (не флешка)",
+        "controller_part": "Составное USB-устройство: несколько интерфейсов в одном корпусе "
+                           "(например, картридер + хаб). Flash ID у него нет — для перепрошивания "
+                           "не используется. Проверьте маркировку чипов, если внутри реально флешка",
+        "fw": "Composite",
+    },
     "0951:1600": {"controller_vendor": "Kingston (OEM)",
                   "controller_part": "Phison PS2251 (сер. DataTraveler) — точный тег см. в MPALL", "fw": "PMAP"},
     "0951:1666": {"controller_vendor": "Kingston (OEM)",
@@ -510,6 +522,8 @@ CHIP_INFO_DB = {
     "1287:0201": {"controller_vendor": "Chipsbank (второй VID)",
                   "controller_part": "CBM2099/CBM2198/CBM2199", "fw": "CBM"},
     "1F75:0621": {"controller_vendor": "Innostor", "controller_part": "IS902/IS903", "fw": "IS"},
+    "1F75:0917": {"controller_vendor": "Innostor",
+                  "controller_part": "IS917 (USB 3.0, часто в коробках-переходниках)", "fw": "IS"},
     "0DD8:0522": {"controller_vendor": "Netac (OEM)",
                   "controller_part": "Netac NT / Maxio MAS0902/MAS1102", "fw": "NT"},
     "0BDA:9210": {"controller_vendor": "Realtek",
@@ -608,6 +622,7 @@ DEFAULT_DATABASE = {
         "058F:1234": "Alcor SC908SN / AU6989SN (Generic USB Flash Disk, сборные флешки)",
         "346D:5678": "FirstChip FC1178/FC1179 и YS-серия (VendorC ProductCode, сборные флешки)",
         "0000:0002": "Сбой запроса дескриптора: прошивка слетела, контроллер в Boot-режиме",
+        "C0F4:02E0": "Составное USB-устройство (несколько интерфейсов) — не флешка",
         "1307:1169": "USBest UT165 (старые дешёвые флешки)",
         "0D49:8211": "Skymedi SK6211 / SK6281 (сборные флешки)",
         "0781:5567": "SanDisk Cruzer Blade (SMI SM3257ENLT)",
@@ -800,6 +815,7 @@ def detect_family_by_inquiry(inq):
 
 RAW_PATH_PREFIX = "\\\\.\\"
 
+
 GENERIC_READ = 0x80000000
 GENERIC_WRITE = 0x40000000
 FILE_SHARE_READ = 0x00000001
@@ -951,13 +967,15 @@ TOOLTIPS = {
     "История устройства": "Показывает все снимки флешки: что менялось по контроллеру, объёму и "
                           "скорости между операциями.",
     "Маркировка чипов": "Инструкция, как вскрыть флешку и по маркировке чипов определить контроллер "
-                        "и память — когда данные с USB не читаются.",
+                        "и память — когда данные с USB не читаются. Даёт ссылку на базу bestfree.ru "
+                        "с карточками VID:PID и утилитами.",
     "Открыть прошивку": "Открывает браузер на странице с MP-утилитами для вашей семьи контроллера.",
     "Диагн. отчёт": "Сохраняет ВСЁ в diagnostic_report.txt рядом с программой: отчёты по устройствам, "
                     "диагноз тома и журнал. Файл можно прислать для разбора.",
     "Обновить базу": "Скачивает свежие базы VID/PID и контроллеров из интернета (usb-ids + репозиторий).",
-    "Выгрузить досье": "Сохраняет досье в один файл handoff.json и выгружает его в интернет, "
-                       "затем скачивает файл обновления из репозитория и применяет сам.",
+    "Выгрузить досье": "Сохраняет досье в один файл handoff.json и выгружает его в интернет "
+                       "(0x0.st, при недоступности — tmpfiles.org), затем скачивает файл обновления "
+                       "из репозитория и применяет сам.",
     "Загрузить обновление": "Открывает файл патча (JSON): базы обновляются сразу, правки кода "
                             "применяются к chip_genius.py с автоматическим бэкапом и проверкой "
                             "синтаксиса. Если правка не подходит — она пропускается, исходник не ломается.",
@@ -994,6 +1012,39 @@ def http_post_file(url, filepath):
                  "User-Agent": f"ModernChipGenius/{APP_VERSION}"})
     with urllib.request.urlopen(req, timeout=30) as resp:
         return resp.read().decode("utf-8", errors="replace").strip()
+
+
+def http_post_file_tmpfiles(filepath):
+    """Резервная выгрузка на tmpfiles.org, если 0x0.st недоступен."""
+    boundary = "----MCG" + time.strftime("%Y%m%d%H%M%S")
+    with open(filepath, "rb") as f:
+        data = f.read()
+    fname = os.path.basename(filepath)
+    body = ((f"--{boundary}\r\n"
+             f"Content-Disposition: form-data; name=\"file\"; filename=\"{fname}\"\r\n"
+             f"Content-Type: application/octet-stream\r\n\r\n").encode("utf-8")
+            + data
+            + f"\r\n--{boundary}--\r\n".encode("utf-8"))
+    req = urllib.request.Request(
+        "https://tmpfiles.org/api/v1/upload", data=body,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}",
+                 "User-Agent": f"ModernChipGenius/{APP_VERSION}"})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        answer = json.loads(resp.read().decode("utf-8", errors="replace"))
+    url = (answer.get("data") or {}).get("url")
+    if not url:
+        raise Exception("tmpfiles.org не вернул ссылку")
+    return url.replace("tmpfiles.org/", "tmpfiles.org/dl/")
+
+
+def http_post_file_any(filepath):
+    try:
+        return http_post_file("https://0x0.st", filepath)
+    except Exception as e1:
+        try:
+            return http_post_file_tmpfiles(filepath)
+        except Exception as e2:
+            raise Exception(f"0x0.st: {e1}; tmpfiles.org: {e2}")
 
 
 def open_device(drive_path):
@@ -1070,11 +1121,13 @@ def _cm_get_address(devinst):
     return val.value if ok == 0 else None
 
 
-def get_usb_info(vid, pid, did=None):
+def get_usb_info(vid, pid, did=None, log_cb=None):
     """Скорость шины (bcdUSB) и максимальный ток (bMaxPower) через хаб.
     Путь к интерфейсу хаба даёт сама Windows через CM_Get_Device_Interface_ListW —
-    без ручной сборки строки, которая не работает на всех системах.
-    Каждый шаг логируется с кодом ошибки — по журналу видно, где упёрлись."""
+    без ручной сборки строки. Каждый шаг логируется с кодом ошибки —
+    и в журнал программы, и в файловый лог."""
+    if log_cb is None:
+        log_cb = log_file
     result = {"speed": None, "max_current": None, "port": None}
     if not did:
         return result
@@ -1082,7 +1135,7 @@ def get_usb_info(vid, pid, did=None):
     kernel32 = ctypes.windll.kernel32
     devinst = ctypes.c_ulong(0)
     if cfg.CM_Locate_DevNodeW(ctypes.byref(devinst), did, 0) != 0:
-        log_file(f"USB-инфо: устройство не найдено в дереве ({did})")
+        log_cb(f"USB-инфо: устройство не найдено в дереве ({did})")
         return result
     kernel32.CreateFileW.restype = wintypes.HANDLE
 
@@ -1093,13 +1146,13 @@ def get_usb_info(vid, pid, did=None):
         ret = cfg.CM_Get_Device_Interface_List_SizeW(
             ctypes.byref(size), ctypes.byref(g), dev_id, 0)
         if ret != 0 or not size.value:
-            log_file(f"USB-инфо: интерфейсов хаба у {dev_id[:40]} нет (CM={ret})")
+            log_cb(f"USB-инфо: интерфейсов хаба у {dev_id[:40]} нет (CM={ret})")
             return None
         buf = ctypes.create_unicode_buffer(size.value)
         ret = cfg.CM_Get_Device_Interface_ListW(
             ctypes.byref(g), dev_id, buf, size.value, 0)
         if ret != 0 or not buf.value:
-            log_file(f"USB-инфо: список интерфейсов не получен (CM={ret})")
+            log_cb(f"USB-инфо: список интерфейсов не получен (CM={ret})")
             return None
         return buf.value
 
@@ -1108,7 +1161,7 @@ def get_usb_info(vid, pid, did=None):
     for level in range(1, 7):
         parent = ctypes.c_ulong(0)
         if cfg.CM_Get_Parent(ctypes.byref(parent), node, 0) != 0:
-            log_file(f"USB-инфо: цепочка предков кончилась на уровне {level}")
+            log_cb(f"USB-инфо: цепочка предков кончилась на уровне {level}")
             break
         buf = ctypes.create_unicode_buffer(512)
         if cfg.CM_Get_Device_IDW(parent, buf, 512, 0) != 0:
@@ -1127,11 +1180,11 @@ def get_usb_info(vid, pid, did=None):
         if h not in (INVALID_HANDLE_VALUE, 0xFFFFFFFFFFFFFFFF):
             hub = h
             break
-        log_file(f"USB-инфо: хаб {buf.value} найден, но не открылся "
-                 f"(Код {ctypes.GetLastError()})")
+        log_cb(f"USB-инфо: хаб {buf.value} найден, но не открылся "
+               f"(Код {ctypes.GetLastError()})")
         node = parent
     if hub is None:
-        log_file("USB-инфо: интерфейс хаба не открылся ни на одном уровне предков")
+        log_cb("USB-инфо: интерфейс хаба не открылся ни на одном уровне предков")
         return result
     try:
         def get_desc(portn, wvalue, length):
@@ -1159,7 +1212,7 @@ def get_usb_info(vid, pid, did=None):
                     dev_desc = d
                     break
         if found_port is None:
-            log_file(f"USB-инфо: хаб открыт, но устройство {vid}:{pid} не найдено на портах 1–32")
+            log_cb(f"USB-инфо: хаб открыт, но устройство {vid}:{pid} не найдено на портах 1–32")
             return result
         result["port"] = found_port
         cfg_desc = get_desc(found_port, 0x0200, 64)
@@ -1516,11 +1569,8 @@ SURFACE_CHUNK = 1024 * 1024
 
 
 def surface_scan(handle, cancel_event=None, progress_cb=None, log_cb=None):
-    """Проходит весь диск чтением по 1 МБ. Считает:
-    - сбойные секторы (1 МБ = 2048 секторов);
-    - процент живой памяти;
-    - карту сбойных зон (где начинаются и заканчиваются сбои).
-    Данные НЕ трогает. «Стоп» сохраняет результат по пройденной части."""
+    """Проходит весь диск чтением по 1 МБ. Считает сбойные секторы,
+    процент живой памяти и карту сбойных зон. Данные НЕ трогает."""
     total = get_disk_size(handle)
     if not total or total <= 0:
         return {"verdict": "размер не определён"}
@@ -1604,9 +1654,7 @@ def surface_scan(handle, cancel_event=None, progress_cb=None, log_cb=None):
 # ---------- Быстрая проверка здоровья флеш-памяти ----------
 
 def quick_health_check(handle, cancel_event=None, progress_cb=None, log_cb=None):
-    """Экспресс-тест: 16 чтений по 2 МБ равномерно по всему объёму.
-    Оценивает процент живой памяти, скорость и сбойные точки.
-    На медленной флешке занимает 1–3 минуты вместо 12 часов."""
+    """Экспресс-тест: 16 чтений по 2 МБ равномерно по всему объёму."""
     total = get_disk_size(handle)
     if not total or total <= 0:
         return {"verdict": "размер не определён"}
@@ -1660,7 +1708,7 @@ def quick_health_check(handle, cancel_event=None, progress_cb=None, log_cb=None)
     return res
 
 
-# ---------- Замер скорости чтения ----------
+# ---------- Замер скорости чтения (64 КБ: реальные МБ/с) ----------
 
 def benchmark_read(handle, block_size=65536, blocks=256):
     """Замер скорости чтения блоками по 64 КБ: мелкие блоки на USB занижают
@@ -2021,8 +2069,7 @@ def fix_fat_boot_sector(drive_path, log_cb):
 
 
 def restore_boot_backup(drive_path, log_cb):
-    """Отмена починки: возвращает секторы 0–15 из последнего boot_backup_*.bin.
-    Спасает, если после «Починки загрузочника» флешка сломалась."""
+    """Отмена починки: возвращает секторы 0–15 из последнего boot_backup_*.bin."""
     steps = []
     if not is_admin():
         return [("Права", "нужен Администратор")]
@@ -2185,8 +2232,7 @@ def eject_usb_device(did):
 # ---------- Диагноз тома ----------
 
 def diagnose_volume(drive_path):
-    """Диагноз: MBR цел? загрузочник тома цел? уцелели ли данные?
-    Подсказывает нужную кнопку без риска для данных."""
+    """Диагноз: MBR цел? загрузочник тома цел? уцелели ли данные?"""
     info = {"mbr": "не читается", "fs": None, "verdict": None}
     if not is_admin():
         return {"error": "нужен Администратор"}
@@ -2646,8 +2692,7 @@ def export_handoff_data(app):
 
 
 def apply_patch_file(app, path):
-    """Применяет файл обновления: базы — сразу, код — к исходнику с бэкапом.
-    Патчи, не найденные в коде, пропускаются безопасно."""
+    """Применяет файл обновления: базы — сразу, код — к исходнику с бэкапом."""
     report = []
     try:
         with open(path, "r", encoding="utf-8") as f:
@@ -2762,6 +2807,8 @@ class ModernChipGenius:
         self.probe_gen = 0
         self.live_feed_count = 0
         self._last_progress_text = None
+        self._last_scan_time = 0.0
+        self._scan_pending = False
         self.build_ui()
         self.load_captured_cdb()
         self.watcher = UsbWatcher(self.watch_queue)
@@ -2966,8 +3013,22 @@ class ModernChipGenius:
         except queue.Empty:
             pass
         if need_scan and not self.scanning:
-            self.save_db(self.db)
-            self.safe_scan()
+            now = time.time()
+            if now - self._last_scan_time < 10:
+                # Мигающие флешки переподключаются каждые 10–30 секунд:
+                # без паузы каждый цикл запускает полный скан и подвешивает систему.
+                self._scan_pending = True
+            else:
+                self._last_scan_time = now
+                self._scan_pending = False
+                self.save_db(self.db)
+                self.safe_scan()
+        elif self._scan_pending and not self.scanning:
+            if time.time() - self._last_scan_time >= 10:
+                self._last_scan_time = time.time()
+                self._scan_pending = False
+                self.save_db(self.db)
+                self.safe_scan()
         self.root.after(300, self.poll_watch_queue)
 
     # ---------- Кнопки с подсветкой и подсказками ----------
@@ -3557,9 +3618,9 @@ class ModernChipGenius:
         full = messagebox.askyesno(
             "Спасение файлов",
             f"Сохранять в: {out_dir}\n\n"
-            f"При скорости ~1.3 МБ/с: первые 2 ГБ — около 25 минут,\n"
-            f"весь диск — много часов. «Стоп всех процессов» прерывает в любой момент.\n\n"
-            f"«Да» — сканировать ВЕСЬ диск, «Нет» — первые 2 ГБ.")
+            "При скорости 1–5 МБ/с первые 2 ГБ занимают 10–30 минут,\n"
+            "весь диск — часы. «Стоп всех процессов» прерывает в любой момент.\n\n"
+            "«Да» — сканировать ВЕСЬ диск, «Нет» — первые 2 ГБ.")
         limit = None if full else 2 * (1024**3)
         self.cancel_event.clear()
         self.reset_progress()
@@ -3704,13 +3765,20 @@ class ModernChipGenius:
             except (ValueError, IndexError):
                 pass
         g = MARKING_GUIDE.get(family, MARKING_GUIDE["Неизвестно"])
-        messagebox.showinfo(
-            f"Маркировка чипов — {family}",
-            "Вскройте корпус флешки (защёлки по бокам) и найдите два чипа:\n\n"
-            f"КОНТРОЛЛЕР:\n{g['controller']}\n\n"
-            f"ПАМЯТЬ (NAND):\n{g['nand']}\n\n"
-            f"ЧТО ДЕЛАТЬ:\n{g['action']}\n\n"
-            "Совет: фото платы и маркировок — самый быстрый путь к точной утилите прошивания.")
+        if messagebox.askyesno(
+                f"Маркировка чипов — {family}",
+                "Вскройте корпус флешки (защёлки по бокам) и найдите два чипа:\n\n"
+                f"КОНТРОЛЛЕР:\n{g['controller']}\n\n"
+                f"ПАМЯТЬ (NAND):\n{g['nand']}\n\n"
+                f"ЧТО ДЕЛАТЬ:\n{g['action']}\n\n"
+                "ПРОВЕРКА ПО БАЗЕ:\n"
+                f"{BESTFREE_REPAIR_URL}\n"
+                "Карточки вида: FLASH VENDOR / MODEL / VID / PID /\n"
+                "CHIP VENDOR / CONTROLLER / MEMORY CHIP / MEMORY SIZE /\n"
+                "UTILS — в UTILS сразу готовая утилита прошивания.\n\n"
+                "Открыть базу в браузере?"):
+            webbrowser.open(BESTFREE_REPAIR_URL)
+            self.journal_write(f"Открыта база bestfree.ru: {BESTFREE_REPAIR_URL}")
 
     # ---------- Ссылка на прошивку ----------
 
@@ -3975,6 +4043,7 @@ class ModernChipGenius:
         if self.scanning:
             return
         self.scanning = True
+        self._last_scan_time = time.time()
         self.set_statusbar("Сканирование...")
         try:
             for item in self.tree.get_children():
@@ -4116,7 +4185,7 @@ class ModernChipGenius:
                 return
             vid, pid, did = dev["vid"], dev["pid"], dev["did"]
             try:
-                dev["usb_info"] = get_usb_info(vid, pid, did)
+                dev["usb_info"] = get_usb_info(vid, pid, did, log_cb=self.journal_write)
             except Exception:
                 pass
             try:
@@ -4526,7 +4595,7 @@ class ModernChipGenius:
         def work():
             link = None
             try:
-                link = http_post_file(HANDOFF_UPLOAD_URL, path)
+                link = http_post_file_any(path)
                 self.journal_write(f"Досье выгружено в интернет: {link}")
             except Exception as e:
                 self.journal_write(f"Досье: выгрузка в интернет не удалась ({e})")
