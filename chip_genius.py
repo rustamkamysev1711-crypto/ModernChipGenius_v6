@@ -12,6 +12,8 @@ import tkinter as tk
 import webbrowser
 from tkinter import filedialog, messagebox, scrolledtext, simpledialog, ttk
 import urllib.request
+import base64
+import hashlib
 import wmi
 
 try:
@@ -45,7 +47,7 @@ REMOTE_PATCH_URL = (
     "https://raw.githubusercontent.com/rustamkamyshev1711-crypto/"
     "ModernChipGenius_v6/main/patch.json"
 )
-APP_VERSION = "8.18"
+APP_VERSION = "8.22"
 PATCH_FORMAT = 1
 
 
@@ -92,7 +94,8 @@ CHIP_TOOLS_DB = {
     "SM3268": "SMI MPTool Q0118 / S0418+",
     "SM3271": "SMI MPTool V2.5.62+ / UMPTool",
     "SM3280": "SMI MPTool V2.5.62+",
-    "SM3281": "SMI MPTool U0518 / V1227+",
+    "SM3281": "SMI MPTool: Star_SM3281series_W1116 (MP 23.10.12.21, FW W1116V3) — "
+              "подтверждено; альтернатива U0518 / V1227+",
     "SM3305": "SMI MPTool V2.5.62+",
     "AU6989SN": "AlcorMP: 140806.MD_6989SNL → 15.09.15 → 16.11.01.MD → 17.10.30.MD → AlcorU2MP 20.09.16.MD",
     "AU6989SNL": "AlcorMP 140806.MD_6989SNL (стартовая для серии 6989)",
@@ -156,8 +159,10 @@ PID_TOOLS_DB = {
     "058F:6335": "AlcorMP (AU6989/AU6998)",
     "058F:6362": "Alcor Boot Mode: AlcorMP / вход Pad-Hole",
     "058F:6391": "AlcorMP 17.x+ (AU6999)",
-    "058F:1234": "Alcor AU6989SN: AlcorMP(140806.MD)_6989SNL → 15.09.15 → 16.11.01.MD → "
-                 "17.10.30.MD → AlcorU2MP 20.09.16.MD (сборка подтверждена)",
+    "058F:1234": "Alcor AU6989SN: сборку AlcorMP подбирайте по чип-коду из отчёта "
+                 "(E512, E419...): в Setting подходящей сборки этот код числится, и она "
+                 "примет флешку на Start. Цепочка сборок: 140806.MD_6989SNL → 15.09.15 → "
+                 "16.11.01.MD → 17.10.30.MD → AlcorU2MP 20.09.16.MD",
     "0951:1666": "Kingston DataTraveler 3.0: Phison MPALL v3.72.0B или ST-Tool",
     "0951:1600": "Kingston: MPALL / ST-Tool — смотрите тег контроллера в отчёте",
     "0781:5567": "SanDisk Cruzer Blade (SMI SM3257ENLT): SMI MPTool",
@@ -474,8 +479,9 @@ CHIP_INFO_DB = {
     "090C:1000": {"controller_vendor": "Silicon Motion (SMI)",
                   "controller_part": "SM3257 / SM3267 / SM3281 [SMI]", "fw": "SMI"},
     "090C:2000": {"controller_vendor": "Silicon Motion (SMI)",
-                  "controller_part": "SM325x/SM32xx (generic PID 2000; точный чип — по вендорной "
-                                     "команде или маркировке)", "fw": "SMI"},
+                  "controller_part": "SM3281 (подтверждено MPTool: FW W1116V3; на этом VID:PID "
+                                     "встречаются и другие SM32xx — точный чип по Flash ID "
+                                     "из «Полного опроса»)", "fw": "W1116V3"},
     "090C:3000": {"controller_vendor": "Silicon Motion (SMI)",
                   "controller_part": "SM3255AA / SM3257ENLT [ISP/Boot Mode]", "fw": "Boot"},
     "346D:5678": {
@@ -559,6 +565,15 @@ FLASH_ID_DB = {
         "maker": "Intel", "part": "", "cell": "MLC",
         "layout": "Single Channel, die 4096 Мбит (виден в MPALL как D7 94 3E 84)",
         "capacity": "7.45GB (подтверждено MPALL на PS2251-37)", "die_gbit": 4096, "ce_count": 1,
+    },
+    "2CD31C32": {
+        "maker": "Micron", "part": "MT29F4T088BCAG-ESA (1CE, DDR, 1w4p/Bin0)",
+        "cell": "TLC (3D)",
+        "layout": "1CE/Single Channel [DDR]",
+        "capacity": "128GB (131040 MB, подтверждено SMI MPTool Star_SM3281series_W1116, "
+                    "MP 23.10.12.21, FW W1116V3)",
+        "die_gb": 128,
+        "ce_count": 1,
     },
 }
 
@@ -773,6 +788,19 @@ def decode_onfi_page(raw):
     info = {"maker": mfr or f"JEDEC 0x{jedec:02X}", "cell": cell,
             "capacity": f"{gb:.1f}GB", "fid_hex": f"ONFI-{jedec:02X}"}
     return line, info
+
+
+def detect_alcor_chipcode(raw):
+    """Ответ Alcor на вендорную команду — это таблица чип-кода контроллера,
+    а не Flash ID памяти: первые байты E5 xx — код (E512, E419...),
+    дальше повторяющиеся блоки по 16 байт. Возвращает строку кода или None."""
+    if not raw or len(raw) < 32:
+        return None
+    if raw[0] != 0xE5:
+        return None
+    if raw[16:32] == raw[0:16]:
+        return f"{raw[0]:02X}{raw[1]:02X}"
+    return None
 
 
 def find_flash_in_dump(raw, nand_db):
@@ -1335,6 +1363,12 @@ VENDOR_CDB_POOL = [
     ("Alcor #3", [0x06, 0x02, 0x21, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00], (0,)),
     # Chipsbank / Innostor / прочие: опкоды-кандидаты, неподдерживаемые
     # контроллер просто отклоняет — опрос безвреден.
+    ("Alcor #4", [0x06, 0x02, 0x22, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0,)),
+    ("Alcor #5", [0x06, 0x02, 0x23, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0,)),
+    ("Alcor #6", [0x06, 0x04, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0,)),
+    ("Alcor #7", [0x06, 0x05, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0,)),
+    ("Alcor #8", [0x9A, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (16, 0x0E, 0x10)),
+    ("Alcor #9", [0x9A, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (16, 0x0E, 0x10)),
     ("Chipsbank #1", [0xCB, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00], (0,)),
     ("Innostor EC-Info", [0xEC, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0,)),
     ("Innostor #2", [0x9A, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0,)),
@@ -1374,12 +1408,26 @@ def score_response(raw, nand_db, offsets):
             score += 5
             break
     flash = None
-    for off in offsets:
-        f = decode_flash_id(raw[off:off + 8], nand_db)
-        if f:
-            flash = f
-            score += 5
-            break
+    alcor_cc = detect_alcor_chipcode(raw)
+    if alcor_cc:
+        # Это конфигурационная таблица Alcor: чип-код E5 xx — контроллер,
+        # а не память. Ищем Flash ID в таблице с офсета 16 и дальше.
+        chip = f"Alcor [чип-код {alcor_cc}]"
+        score += 4
+        for off in range(16, min(len(raw) - 8, 256)):
+            f = decode_flash_id(raw[off:off + 8], nand_db)
+            if f:
+                flash = f
+                flash["fl_line"] += f" (Alcor-таблица, смещение 0x{off:02X})"
+                score += 5
+                break
+    else:
+        for off in offsets:
+            f = decode_flash_id(raw[off:off + 8], nand_db)
+            if f:
+                flash = f
+                score += 5
+                break
     if not flash:
         flash, _ = find_flash_in_dump(raw, nand_db)
         if flash:
@@ -2633,7 +2681,7 @@ def query_lowlevel(drive_path, vid, nand_db, claimed_gb=None):
             if sc <= best_score:
                 continue
             best_score = sc
-            res["dump"] = " ".join(f"{b:02X}" for b in raw[:64])
+            res["dump"] = " ".join(f"{b:02X}" for b in raw[:128])
             res["probe"] = f"ответ получен на команду «{name}» (score {sc})"
             if chip:
                 res["chip"] = chip
@@ -2650,6 +2698,12 @@ def query_lowlevel(drive_path, vid, nand_db, claimed_gb=None):
                         res["flash"] = f
                         res["flash"]["fl_line"] += (f" (Phison EC, смещение 0x{off:02X})")
                         break
+            if (vid == "058F" or fam_marker == "Alcor Micro"):
+                alcor_code = detect_alcor_chipcode(raw)
+                if alcor_code:
+                    res["chip"] = f"Alcor [чип-код {alcor_code}]"
+                    if res["flash"] and res["flash"].get("maker") == "GigaDevice":
+                        res["flash"] = None  # это код контроллера, а не Flash ID памяти
             if name.startswith("Phison") and len(raw) > 0x96:
                 res["fw"] = f"{raw[0x94]:02X}.{raw[0x95]:02X}.{raw[0x96]:02X}"
                 if len(raw) > 0xA0 and raw[0xA0] in (0x01, 0xA5):
@@ -4602,7 +4656,7 @@ class ModernChipGenius:
         if ll.get("probe"):
             lines.append(f"Вендорная команда  : {ll['probe']}")
         if ll.get("dump"):
-            lines.append(f"Dump (64 байта)    : {ll['dump']}")
+            lines.append(f"Dump (128 байт)   : {ll['dump']}")
 
         ej = ll.get("eject") if isinstance(ll, dict) else None
         if ej:
