@@ -39,7 +39,7 @@ REMOTE_DB_URL = (
     "ModernChipGenius_v6/main/controllers.json"
 )
 UPDATE_INTERVAL_DAYS = 7
-APP_VERSION = "8.8"
+APP_VERSION = "8.9"
 PATCH_FORMAT = 1
 
 
@@ -904,24 +904,31 @@ TOOLTIPS = {
                         "реальную читаемую ёмкость и начало сбойной зоны.",
     "Тест записи": "ПЕРЕЗАПИСЫВАЕТ 128 МБ нулями (начало + середина). Показывает реальную скорость "
                    "записи. Не запускать, если данные нужны.",
-    "Реанимация": "Пересбрасывает USB-порт без выдёргивания, «раскачивает» контроллер командами "
-                  "INQUIRY и опрашивает вендорные команды — вытащить модель контроллера и Flash ID. "
-                  "Помогает, когда флешка отваливается или видна криво. Данные НЕ удаляет.",
-    "Низкоуровн. формат": "FORMAT UNIT + запись нулей по всему объёму. ВСЕ ДАННЫЕ УНИЧТОЖАЮТСЯ. "
-                          "Чинит фантомную разметку и готовит флешку к MP-утилите.",
-    "Восстановить том": "diskpart: чистит таблицу разделов, создаёт раздел, быстрый формат exFAT, "
-                        "назначает букву. ДАННЫЕ НЕЛЬЗЯ вернуть после clean — сначала спасение файлов.",
+    "Извлечь накопитель": "Безопасное извлечение как через «зелёный треугольник»: Windows сбрасывает "
+                          "кэш на флешку и отключает устройство. После нажатия флешку можно вынимать.",
+    "Стоп": "Прерывает текущую операцию: тесты, спасение, захват, формат. Захват команд после "
+            "«Стоп» предложит сохранить найденное.",
+    "Проверить и подключить том": "После починки MBR: проверяет таблицу разделов и загрузочник, "
+                                  "согласует размер раздела с длиной тома, выполняет diskpart rescan "
+                                  "и назначает букву диска. Данные НЕ трогаются.",
     "Починить загрузочник": "Восстанавливает загрузчик БЕЗ потери данных: если MBR цел — чинит "
                             "загрузочник тома из его копии (база+6 / база+12); если MBR стёрт — "
                             "ищет живой загрузочник (LBA 2048 и др.) и пересоздаёт MBR. Бэкап перед "
                             "любой записью — в boot_backup_*.bin.",
     "Вернуть из бэкапа": "Откатывает секторы 0–15 к состоянию ДО последней починки (из "
                          "boot_backup_*.bin). Если после починки стало хуже — это отмена.",
+    "Восстановить том": "diskpart: чистит таблицу разделов, создаёт раздел, быстрый формат exFAT, "
+                        "назначает букву. ДАННЫЕ НЕЛЬЗЯ вернуть после clean — сначала спасение файлов.",
     "Спасение файлов": "Вытаскивает фото, PDF, архивы и mp3 прямо с чипа по сигнатурам — работает "
                        "даже при мёртвой файловой системе. Имена будут вида jpg_0007.jpg. Сохраняйте "
                        "НА ДРУГОЙ диск.",
-    "Стоп": "Прерывает текущую операцию: тесты, спасение, захват, формат. Захват команд после "
-            "«Стоп» предложит сохранить найденное.",
+    "Реанимация": "Пересбрасывает USB-порт без выдёргивания, «раскачивает» контроллер командами "
+                  "INQUIRY и опрашивает вендорные команды — вытащить модель контроллера и Flash ID. "
+                  "Помогает, когда флешка отваливается или видна криво. Данные НЕ удаляет.",
+    "Низкоуровн. формат": "FORMAT UNIT + запись нулей по всему объёму. ВСЕ ДАННЫЕ УНИЧТОЖАЮТСЯ. "
+                          "Чинит фантомную разметку и готовит флешку к MP-утилите.",
+    "Захват команд": "Записывает вендорные команды, которые MP-утилита шлёт флешке (нужен USBPcap). "
+                     "Потом эти команды программа сможет слать сама.",
     "Запомнить устройство": "Сохраняет контроллер, Flash ID и данные флешки в базу (usb_ids.json) — "
                             "при следующем подключении подставятся автоматически.",
     "Забыть устройство": "Удаляет сохранённую запись о флешке из базы.",
@@ -929,8 +936,6 @@ TOOLTIPS = {
                           "скорости между операциями.",
     "Маркировка чипов": "Инструкция, как вскрыть флешку и по маркировке чипов определить контроллер "
                         "и память — когда данные с USB не читаются.",
-    "Захват команд": "Записывает вендорные команды, которые MP-утилита шлёт флешке (нужен USBPcap). "
-                     "Потом эти команды программа сможет слать сама.",
     "Открыть прошивку": "Открывает браузер на странице с MP-утилитами для вашей семьи контроллера.",
     "Диагн. отчёт": "Сохраняет ВСЁ в diagnostic_report.txt рядом с программой: отчёты по устройствам, "
                     "диагноз тома и журнал. Файл можно прислать для разбора.",
@@ -1032,8 +1037,8 @@ def _cm_get_address(devinst):
 
 def get_usb_info(vid, pid, did=None):
     """Скорость шины (bcdUSB) и максимальный ток (bMaxPower) через хаб.
-    Поднимаемся по дереву устройств и пробуем открыть интерфейс хаба у
-    каждого предка: у внешних хабов и переходников слова HUB в имени нет."""
+    Путь к хабу НЕ приводится к нижнему регистру: символические ссылки
+    Windows регистрозависимы."""
     result = {"speed": None, "max_current": None, "port": None}
     if not did:
         return result
@@ -1054,7 +1059,7 @@ def get_usb_info(vid, pid, did=None):
         buf = ctypes.create_unicode_buffer(512)
         if cfg.CM_Get_Device_IDW(parent, buf, 512, 0) != 0:
             break
-        hub_path = ("\\\\?\\" + buf.value.replace("\\", "#").lower()
+        hub_path = ("\\\\?\\" + buf.value.replace("\\", "#")
                     + "#{" + GUID_DEVINTERFACE_USB_HUB + "}")
         h = kernel32.CreateFileW(hub_path, GENERIC_READ | GENERIC_WRITE,
                                  FILE_SHARE_READ | FILE_SHARE_WRITE, None,
@@ -1873,6 +1878,133 @@ def restore_boot_backup(drive_path, log_cb):
         return steps
     finally:
         ctypes.windll.kernel32.CloseHandle(handle)
+
+
+# ---------- Подключение тома после починки ----------
+
+def rescan_and_attach(disk_index, drive_path, log_cb):
+    """После починки MBR: перечитывает таблицу разделов, согласует размер
+    раздела с длиной тома из загрузочника и просит Windows переподключить
+    том с назначением буквы. Данные не трогает."""
+    steps = []
+    if not is_admin():
+        return [("Права", "нужен Администратор")]
+    handle, err = open_device(drive_path)
+    if handle is None:
+        return [("Открытие", f"нет доступа (Код {err})")]
+    try:
+        s0 = read_sector(handle, 0)
+        if not s0 or s0[510:512] != b"\x55\xAA":
+            steps.append(("MBR", "сигнатуры нет — починка не применилась; повторите «Починить загрузочник»"))
+            s0 = None
+        else:
+            base = size = ptype = None
+            for i in range(4):
+                e = s0[446 + i * 16:446 + (i + 1) * 16]
+                if e[4]:
+                    base = int.from_bytes(e[8:12], "little")
+                    size = int.from_bytes(e[12:16], "little")
+                    ptype = e[4]
+                    break
+            if base is None:
+                steps.append(("MBR", "сигнатура есть, но записей разделов нет"))
+            else:
+                steps.append(("MBR", f"раздел с LBA {base}, {size * 512 / (1024**3):.2f} GB, тип 0x{ptype:02X}"))
+                vbr = read_sector(handle, base * 512)
+                kind = vbr_kind(vbr)
+                if not kind:
+                    steps.append(("Загрузочник", "не опознан на LBA раздела — повторите «Починить загрузочник»"))
+                else:
+                    steps.append(("Загрузочник", f"{kind} на месте"))
+                    fs_sectors = None
+                    if kind == "exFAT" and len(vbr) >= 80:
+                        fs_sectors = int.from_bytes(vbr[72:80], "little")
+                    elif kind == "FAT32" and len(vbr) >= 40:
+                        fs_sectors = int.from_bytes(vbr[32:36], "little")
+                    if fs_sectors:
+                        if size and fs_sectors > size:
+                            steps.append(("Сверка", f"том длиннее раздела "
+                                         f"({fs_sectors * 512 / (1024**3):.2f} GB) — согласую MBR"))
+                            new_pt = 0x07 if kind == "exFAT" else 0x0C
+                            if write_sector(handle, 0, build_mbr(base, base + fs_sectors, new_pt)):
+                                steps.append(("MBR", "переписан под длину тома"))
+                            else:
+                                steps.append(("MBR", "запись не прошла — «Реанимация», потом повтор"))
+                        else:
+                            steps.append(("Сверка", f"длина тома {fs_sectors * 512 / (1024**3):.2f} GB — "
+                                         "раздел её накрывает, порядок"))
+    finally:
+        ctypes.windll.kernel32.CloseHandle(handle)
+
+    script = "rescan\r\n"
+    if disk_index is not None:
+        script += (f"select disk {disk_index}\r\n"
+                   "select partition 1\r\n"
+                   "assign\r\n")
+    path = os.path.join(get_app_dir(), "attach_dp.txt")
+    with open(path, "w", encoding="ascii") as f:
+        f.write(script)
+    try:
+        proc = subprocess.run(["diskpart", "/s", path],
+                              capture_output=True, text=True, timeout=120)
+        out = (proc.stdout or "") + (proc.stderr or "")
+        for line in out.splitlines():
+            line = line.strip()
+            if line:
+                log_cb(f"  diskpart: {line}")
+        steps.append(("diskpart", "rescan выполнен" +
+                      (", разделу назначена буква" if disk_index is not None else "")))
+    except Exception as e:
+        steps.append(("diskpart", f"не удалось: {e}"))
+    finally:
+        try:
+            os.remove(path)
+        except Exception:
+            pass
+    steps.append(("Дальше", "нажмите «Сканировать» и посмотрите строку «Том»; если проводник всё "
+                            "ещё просит формат — данные на месте, используйте «Спасение файлов»"))
+    return steps
+
+
+# ---------- Извлечение накопителя ----------
+
+IOCTL_STORAGE_EJECT_MEDIA = 0x002D4808
+
+
+def eject_volumes(drive_letters):
+    """Безопасное извлечение томов: Windows сбрасывает кэш и отцепляет тома."""
+    kernel32 = ctypes.windll.kernel32
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    done = []
+    for dl in drive_letters:
+        h = kernel32.CreateFileW(f"\\\\.\\{dl}:", GENERIC_READ | GENERIC_WRITE,
+                                 FILE_SHARE_READ | FILE_SHARE_WRITE, None,
+                                 OPEN_EXISTING, 0, None)
+        if h in (INVALID_HANDLE_VALUE, 0xFFFFFFFFFFFFFFFF):
+            continue
+        ret = wintypes.DWORD(0)
+        if kernel32.DeviceIoControl(h, IOCTL_STORAGE_EJECT_MEDIA, None, 0,
+                                    None, 0, ctypes.byref(ret), None):
+            done.append(dl)
+        kernel32.CloseHandle(h)
+    return done
+
+
+def eject_usb_device(did):
+    """Отцепляет само USB-устройство (лампочки гаснут, флешку можно вынуть)."""
+    cfg = ctypes.windll.cfgmgr32
+    devinst = ctypes.c_ulong(0)
+    if cfg.CM_Locate_DevNodeW(ctypes.byref(devinst), did or "", 0) != 0:
+        return None, "устройство не найдено в дереве"
+    veto = ctypes.create_unicode_buffer(260)
+    vtype = wintypes.DWORD(0)
+    ret = cfg.CM_Request_Device_EjectW(devinst, ctypes.byref(vtype),
+                                       veto, 260, 0)
+    if ret == CR_SUCCESS:
+        return True, "OK: устройство отключено — можно вынимать"
+    if ret == 0x19:  # CR_REMOVE_ABORTED
+        return False, f"Windows не дала извлечь (кто-то держит файл): {veto.value}"
+    return False, f"ошибка CR={ret}"
 
 
 # ---------- Диагноз тома ----------
@@ -2912,6 +3044,45 @@ class ModernChipGenius:
 
         threading.Thread(target=work, daemon=True).start()
 
+    # ---------- Извлечь накопитель ----------
+
+    def eject_device_handler(self):
+        sel = self.tree.selection()
+        if not sel:
+            messagebox.showinfo("Нет выбора", "Сначала выберите устройство в списке.")
+            return
+        try:
+            dev = self.devices[int(sel[0])]
+        except (ValueError, IndexError):
+            return
+        if not is_admin():
+            messagebox.showwarning("Нужен Администратор", "Извлечение требует прав Администратора.")
+            return
+        letters = [v["drive"] for v in dev.get("volumes", [])]
+        if not messagebox.askyesno(
+                "Извлечь накопитель",
+                f"Устройство: {dev['name']}"
+                + (f" (том {', '.join(letters)})" if letters else "")
+                + "\n\nWindows запишет кэш на флешку и отключит её —"
+                  " после этого её можно вынимать без риска потерять файлы.\n\n"
+                "Извлечь?"):
+            return
+        if dev.get("ll") is None:
+            dev["ll"] = {}
+        dev["ll"]["eject"] = []
+        ejected = eject_volumes(letters)
+        if ejected:
+            dev["ll"]["eject"].append(("Тома", f"безопасно отцеплены: {', '.join(ejected)}"))
+            self.journal_write(f"Извлечение: тома {', '.join(ejected)} отцеплены")
+        ok, msg = eject_usb_device(dev["did"])
+        dev["ll"]["eject"].append(("USB-устройство", msg))
+        self.journal_write(f"Извлечение: {msg}")
+        if not ok and not ejected:
+            messagebox.showwarning("Извлечь накопитель",
+                                   "Windows не дала извлечь устройство.\n"
+                                   "Закройте все окна и программы, работающие с флешкой, и повторите.")
+        self.on_select()
+
     # ---------- Восстановление тома ----------
 
     def recover_volume_device(self):
@@ -2958,6 +3129,46 @@ class ModernChipGenius:
                 self.on_select()
             self.root.after(0, done)
 
+        threading.Thread(target=work, daemon=True).start()
+
+    # ---------- Проверить и подключить том ----------
+
+    def reconnect_volume_device(self):
+        sel = self.tree.selection()
+        if not sel:
+            messagebox.showinfo("Нет выбора", "Сначала выберите устройство в списке.")
+            return
+        try:
+            dev = self.devices[int(sel[0])]
+        except (ValueError, IndexError):
+            return
+        disk = dev.get("disk")
+        if not disk:
+            messagebox.showwarning("Нет диска", "Устройство не привязано к диску.")
+            return
+        if not is_admin():
+            messagebox.showwarning("Нужен Администратор", "Процедура требует прав Администратора.")
+            return
+        if not messagebox.askyesno(
+                "Проверить и подключить том",
+                "Данные НЕ трогаются. Программа:\n"
+                "1. Проверит, что MBR и загрузочник на месте после починки.\n"
+                "2. Согласует размер раздела с длиной тома из загрузочника.\n"
+                "3. Скажет Windows переподключить том и назначить букву.\n\n"
+                "Запустить?"):
+            return
+
+        def work():
+            steps = rescan_and_attach(disk.get("index"), disk["id"], self.journal_write)
+            if dev.get("ll") is None:
+                dev["ll"] = {}
+            dev["ll"]["attach"] = steps
+            self.save_snapshot(dev, "подключение тома")
+
+            def done():
+                self.journal_write("Проверка тома завершена — отчёт обновлён.")
+                self.on_select()
+            self.root.after(0, done)
         threading.Thread(target=work, daemon=True).start()
 
     # ---------- Починка загрузочного сектора ----------
@@ -3388,37 +3599,37 @@ class ModernChipGenius:
         self.lbl_status = ttk.Label(hdr, text="База: …")
         self.lbl_status.pack(side=tk.RIGHT)
 
-        btns1 = ttk.Frame(self.root, padding=(10, 2))
-        btns1.pack(fill=tk.X)
-        for text, cmd in (
-                ("Сканировать", self.scan),
-                ("Копировать отчёт", self.copy_text),
-                ("Сохранить JSON", self.save_json),
-                ("Тест поверхности", self.surface_test_device),
-                ("Тест записи", self.write_test_device),
-                ("Реанимация", self.rescue_device),
-                ("Низкоуровн. формат", self.ll_format_device),
-                ("Восстановить том", self.recover_volume_device),
-                ("Починить загрузочник", self.fix_boot_device),
-                ("Вернуть из бэкапа", self.restore_boot_device),
-                ("Спасение файлов", self.carve_device),
-                ("Стоп", self.stop_all)):
-            self._mkbtn(btns1, text, cmd)
-        btns2 = ttk.Frame(self.root, padding=(10, 2))
-        btns2.pack(fill=tk.X)
-        for text, cmd in (
-                ("Запомнить устройство", self.learn_device),
-                ("Забыть устройство", self.forget_device),
-                ("История устройства", self.show_history),
-                ("Маркировка чипов", self.show_marking_guide),
-                ("Захват команд", self.capture_commands),
-                ("Открыть прошивку", self.open_firmware),
-                ("Диагн. отчёт", self.export_diag),
-                ("Выгрузить досье", self.export_handoff),
-                ("Загрузить обновление", self.load_patch)):
-            self._mkbtn(btns2, text, cmd)
-        self.btn_upd = self._mkbtn(btns2, "Обновить базу",
-                                   lambda: self.update_db_online(silent=False))
+        rows = [
+            [("Сканировать", self.scan),
+             ("Копировать отчёт", self.copy_text),
+             ("Сохранить JSON", self.save_json),
+             ("Тест поверхности", self.surface_test_device),
+             ("Тест записи", self.write_test_device),
+             ("Извлечь накопитель", self.eject_device_handler),
+             ("Стоп", self.stop_all)],
+            [("Проверить и подключить", self.reconnect_volume_device),
+             ("Починить загрузочник", self.fix_boot_device),
+             ("Вернуть из бэкапа", self.restore_boot_device),
+             ("Восстановить том", self.recover_volume_device),
+             ("Спасение файлов", self.carve_device)],
+            [("Реанимация", self.rescue_device),
+             ("Низкоуровн. формат", self.ll_format_device),
+             ("Захват команд", self.capture_commands),
+             ("Запомнить устройство", self.learn_device),
+             ("Забыть устройство", self.forget_device),
+             ("История устройства", self.show_history)],
+            [("Маркировка чипов", self.show_marking_guide),
+             ("Открыть прошивку", self.open_firmware),
+             ("Диагн. отчёт", self.export_diag),
+             ("Обновить базу", lambda: self.update_db_online(silent=False)),
+             ("Выгрузить досье", self.export_handoff),
+             ("Загрузить обновление", self.load_patch)],
+        ]
+        for row in rows:
+            fr = ttk.Frame(self.root, padding=(10, 1))
+            fr.pack(fill=tk.X)
+            for text, cmd in row:
+                self._mkbtn(fr, text, cmd)
 
         pframe = ttk.Frame(self.root, padding=(10, 2))
         pframe.pack(fill=tk.X)
@@ -3813,11 +4024,25 @@ class ModernChipGenius:
         if ll.get("dump"):
             lines.append(f"Dump (64 байта)    : {ll['dump']}")
 
+        ej = ll.get("eject") if isinstance(ll, dict) else None
+        if ej:
+            lines.append("-" * 76)
+            lines.append("ИЗВЛЕЧЕНИЕ НАКОПИТЕЛЯ:")
+            for name, res in ej:
+                lines.append(f"  {name:<22}: {res}")
+
         rec = ll.get("recovery") if isinstance(ll, dict) else None
         if rec:
             lines.append("-" * 76)
             lines.append("ВОССТАНОВЛЕНИЕ ТОМА:")
             for name, res in rec:
+                lines.append(f"  {name:<22}: {res}")
+
+        attach = ll.get("attach") if isinstance(ll, dict) else None
+        if attach:
+            lines.append("-" * 76)
+            lines.append("ПРОВЕРКА И ПОДКЛЮЧЕНИЕ ТОМА:")
+            for name, res in attach:
                 lines.append(f"  {name:<22}: {res}")
 
         bootfix = ll.get("boot_fix") if isinstance(ll, dict) else None
@@ -3988,5 +4213,4 @@ if __name__ == "__main__":
     root = tk.Tk()
     app = ModernChipGenius(root)
     root.mainloop()
-
 
