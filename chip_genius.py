@@ -39,7 +39,12 @@ REMOTE_DB_URL = (
     "ModernChipGenius_v6/main/controllers.json"
 )
 UPDATE_INTERVAL_DAYS = 7
-APP_VERSION = "8.12"
+HANDOFF_UPLOAD_URL = "https://0x0.st"
+REMOTE_PATCH_URL = (
+    "https://raw.githubusercontent.com/rustamkamyshev1711-crypto/"
+    "ModernChipGenius_v6/main/patch.json"
+)
+APP_VERSION = "8.14"
 PATCH_FORMAT = 1
 
 
@@ -144,6 +149,7 @@ PID_TOOLS_DB = {
     "13FE:6300": "Phison ST-Tool v3.78+ / MPALL v5.03.0A",
     "13FE:1D00": "Phison MPALL (контроллер в MP-режиме)",
     "090C:1000": "SMI MPTool V2.5.x",
+    "090C:2000": "SMI MPTool V2.5.x (PID 2000 generic; точную сборку выбирайте по тегу SM32xx после «Реанимации»)",
     "090C:3000": "SMI MPTool V2.5.42+ (Boot Mode)",
     "058F:6387": "AlcorMP 17.x / 19.x",
     "058F:6335": "AlcorMP (AU6989/AU6998)",
@@ -462,6 +468,9 @@ CHIP_INFO_DB = {
                   "controller_part": "PS2251-17 / PS2317 [PMAP] (USB 3.2)", "fw": "PMAP"},
     "090C:1000": {"controller_vendor": "Silicon Motion (SMI)",
                   "controller_part": "SM3257 / SM3267 / SM3281 [SMI]", "fw": "SMI"},
+    "090C:2000": {"controller_vendor": "Silicon Motion (SMI)",
+                  "controller_part": "SM325x/SM32xx (generic PID 2000; точный чип — по вендорной "
+                                     "команде или маркировке)", "fw": "SMI"},
     "090C:3000": {"controller_vendor": "Silicon Motion (SMI)",
                   "controller_part": "SM3255AA / SM3257ENLT [ISP/Boot Mode]", "fw": "Boot"},
     "346D:5678": {
@@ -590,6 +599,7 @@ DEFAULT_DATABASE = {
         "0951:1600": "Kingston DataTraveler (контроллер смотрите в низкоуровневом отчёте)",
         "0951:1666": "Kingston DataTraveler 3.0 (часто Phison PS2251)",
         "090C:1000": "Silicon Motion SM3257 / SM3267 / SM3281",
+        "090C:2000": "Silicon Motion SM325x/SM32xx (generic PID, точный чип по вендорной команде)",
         "090C:3000": "Silicon Motion SM3255AA / SM3257ENLT (ISP/Boot Mode)",
         "058F:6387": "Alcor AU6989SN / AU6998SN",
         "058F:6335": "Alcor AU6989 / AU6998 (перезаливка)",
@@ -918,9 +928,9 @@ TOOLTIPS = {
                               "согласует размер раздела с длиной тома, выполняет diskpart rescan "
                               "и назначает букву диска. Данные НЕ трогаются.",
     "Починить загрузочник": "Восстанавливает загрузчик БЕЗ потери данных: если MBR цел — чинит "
-                            "загрузочник тома из его копии (база+6 / база+12); если MBR стёрт — "
-                            "ищет живой загрузочник (LBA 2048 и др.) и пересоздаёт MBR. Бэкап перед "
-                            "любой записью — в boot_backup_*.bin.",
+                            "загрузочник тома из его копии (база+6 / база+12); если MBR стёрт или "
+                            "содержит мусорную запись — ищет живой загрузочник (LBA 2048 и др.) и "
+                            "пересоздаёт MBR. Бэкап перед любой записью — в boot_backup_*.bin.",
     "Вернуть из бэкапа": "Откатывает секторы 0–15 к состоянию ДО последней починки (из "
                          "boot_backup_*.bin). Если после починки стало хуже — это отмена.",
     "Восстановить том": "diskpart: чистит таблицу разделов, создаёт раздел, быстрый формат exFAT, "
@@ -946,8 +956,8 @@ TOOLTIPS = {
     "Диагн. отчёт": "Сохраняет ВСЁ в diagnostic_report.txt рядом с программой: отчёты по устройствам, "
                     "диагноз тома и журнал. Файл можно прислать для разбора.",
     "Обновить базу": "Скачивает свежие базы VID/PID и контроллеров из интернета (usb-ids + репозиторий).",
-    "Выгрузить досье": "Собирает версию, отчёты по устройствам, диагнозы томов, журнал и сводку "
-                       "базы в один JSON — пришлите его для подготовки точного патча.",
+    "Выгрузить досье": "Сохраняет досье в один файл handoff.json и выгружает его в интернет, "
+                       "затем скачивает файл обновления из репозитория и применяет сам.",
     "Загрузить обновление": "Открывает файл патча (JSON): базы обновляются сразу, правки кода "
                             "применяются к chip_genius.py с автоматическим бэкапом и проверкой "
                             "синтаксиса. Если правка не подходит — она пропускается, исходник не ломается.",
@@ -965,6 +975,25 @@ def fetch_url_text(url, timeout=15):
     req = urllib.request.Request(url, headers={"User-Agent": f"ModernChipGenius/{APP_VERSION}"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.read().decode("utf-8", errors="replace")
+
+
+def http_post_file(url, filepath):
+    """Загружает файл на публичный обменник и возвращает прямую ссылку."""
+    boundary = "----MCG" + time.strftime("%Y%m%d%H%M%S")
+    with open(filepath, "rb") as f:
+        data = f.read()
+    fname = os.path.basename(filepath)
+    body = ((f"--{boundary}\r\n"
+             f"Content-Disposition: form-data; name=\"file\"; filename=\"{fname}\"\r\n"
+             f"Content-Type: application/json\r\n\r\n").encode("utf-8")
+            + data
+            + f"\r\n--{boundary}--\r\n".encode("utf-8"))
+    req = urllib.request.Request(
+        url, data=body,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}",
+                 "User-Agent": f"ModernChipGenius/{APP_VERSION}"})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return resp.read().decode("utf-8", errors="replace").strip()
 
 
 def open_device(drive_path):
@@ -1044,7 +1073,8 @@ def _cm_get_address(devinst):
 def get_usb_info(vid, pid, did=None):
     """Скорость шины (bcdUSB) и максимальный ток (bMaxPower) через хаб.
     Путь к интерфейсу хаба даёт сама Windows через CM_Get_Device_Interface_ListW —
-    без ручной сборки строки, которая не работает на всех системах."""
+    без ручной сборки строки, которая не работает на всех системах.
+    Каждый шаг логируется с кодом ошибки — по журналу видно, где упёрлись."""
     result = {"speed": None, "max_current": None, "port": None}
     if not did:
         return result
@@ -1057,17 +1087,19 @@ def get_usb_info(vid, pid, did=None):
     kernel32.CreateFileW.restype = wintypes.HANDLE
 
     def hub_interface_path(dev_id):
-        """Путь к интерфейсу хаба от самого Windows — без ручной сборки строки."""
+        """Путь к интерфейсу хаба от самой Windows — без ручной сборки строки."""
         g = _make_guid(GUID_DEVINTERFACE_USB_HUB)
         size = wintypes.ULONG(0)
         ret = cfg.CM_Get_Device_Interface_List_SizeW(
             ctypes.byref(size), ctypes.byref(g), dev_id, 0)
         if ret != 0 or not size.value:
+            log_file(f"USB-инфо: интерфейсов хаба у {dev_id[:40]} нет (CM={ret})")
             return None
         buf = ctypes.create_unicode_buffer(size.value)
         ret = cfg.CM_Get_Device_Interface_ListW(
             ctypes.byref(g), dev_id, buf, size.value, 0)
         if ret != 0 or not buf.value:
+            log_file(f"USB-инфо: список интерфейсов не получен (CM={ret})")
             return None
         return buf.value
 
@@ -1088,6 +1120,10 @@ def get_usb_info(vid, pid, did=None):
         h = kernel32.CreateFileW(hub_path, GENERIC_READ | GENERIC_WRITE,
                                  FILE_SHARE_READ | FILE_SHARE_WRITE, None,
                                  OPEN_EXISTING, 0, None)
+        if h in (INVALID_HANDLE_VALUE, 0xFFFFFFFFFFFFFFFF):
+            h = kernel32.CreateFileW(hub_path, GENERIC_READ,
+                                     FILE_SHARE_READ | FILE_SHARE_WRITE, None,
+                                     OPEN_EXISTING, 0, None)
         if h not in (INVALID_HANDLE_VALUE, 0xFFFFFFFFFFFFFFFF):
             hub = h
             break
@@ -1626,7 +1662,9 @@ def quick_health_check(handle, cancel_event=None, progress_cb=None, log_cb=None)
 
 # ---------- Замер скорости чтения ----------
 
-def benchmark_read(handle, block_size=512, blocks=2048):
+def benchmark_read(handle, block_size=65536, blocks=256):
+    """Замер скорости чтения блоками по 64 КБ: мелкие блоки на USB занижают
+    скорость в десятки раз, поэтому раньше выходило «0,3 МБ/с»."""
     total = get_disk_size(handle)
     if not total:
         return None
@@ -1867,7 +1905,8 @@ def write_sector(handle, lba, data):
 def fix_fat_boot_sector(drive_path, log_cb):
     """Восстановление загрузчика БЕЗ удаления данных.
     1) MBR жив — чинит загрузочник тома из его резервной копии (база+6 / база+12).
-    2) MBR стёрт — ищет живой загрузочник тома на типовых LBA (2048 и др.)
+    2) MBR стёрт или содержит мусорную запись (LBA за пределами диска) —
+       ищет живой загрузочник тома на типовых LBA (2048 и др.)
        и пересоздаёт MBR так, чтобы раздел указывал на него.
     Файлы на чипе не трогаются."""
     steps = []
@@ -1906,9 +1945,15 @@ def fix_fat_boot_sector(drive_path, log_cb):
                         parts.append((ptype, lba, size))
             if parts:
                 base = parts[0][1]
-                mbr_alive = True
-                steps.append(("Структура", f"MBR, раздел начинается с LBA {base}"))
-                log_cb(f"Починка: MBR жив, раздел с LBA {base}")
+                if base >= 0xFFFFFFFE or (total_sectors and base >= total_sectors):
+                    steps.append(("Диагноз", f"в MBR мусорная запись (LBA {base} за пределами "
+                                             f"диска) — разметка битая, ищу живой загрузочник"))
+                    log_cb(f"Починка: мусорная запись MBR (LBA {base}) — ищу загрузочник")
+                    mbr_alive = False
+                else:
+                    mbr_alive = True
+                    steps.append(("Структура", f"MBR, раздел начинается с LBA {base}"))
+                    log_cb(f"Починка: MBR жив, раздел с LBA {base}")
 
         if mbr_alive:
             vbr = read_sector(handle, base * 512)
@@ -2121,7 +2166,7 @@ def eject_volumes(drive_letters):
 
 
 def eject_usb_device(did):
-    """Отцепляет само USB-устройство (лампочки гаснут, флешку можно вынуть)."""
+    """Отцепляет само USB-устройство (лампочки гаснут, флешку можно вынять)."""
     cfg = ctypes.windll.cfgmgr32
     devinst = ctypes.c_ulong(0)
     if cfg.CM_Locate_DevNodeW(ctypes.byref(devinst), did or "", 0) != 0:
@@ -3016,8 +3061,6 @@ class ModernChipGenius:
         self.cancel_event.set()
         self.journal_write("Стоп: запрос отмены активных процедур...")
 
-    # ---------- Стоп всех процессов ----------
-
     def stop_everything(self):
         if self.capturing:
             self.stop_all()
@@ -3184,7 +3227,10 @@ class ModernChipGenius:
             tool, _ = recommend_mptool(dev["vid"], dev.get("chip", ""), dev["pid"])
             h = res.get("health_pct", 0)
             sp = res.get("speed", 0)
-            if res.get("stopped"):
+            if "samples" not in res or not res.get("samples"):
+                rec = ("тест не выполнен — объём не определён: флешка в Boot Mode "
+                       "(нужна прошивка MP-утилитой) или диск не отвечает")
+            elif res.get("stopped"):
                 rec = "тест прерван — запустите снова для полного вердикта"
             elif h >= 99.5 and res["bad_samples"] == 0:
                 rec = "память живая — перепрошивать НЕ нужно, флешка не доживает"
@@ -3431,8 +3477,8 @@ class ModernChipGenius:
                 "Данные НЕ удаляются.\n\n"
                 "1. Первые 16 секторов сохраняются в boot_backup_*.bin\n"
                 "2. Если MBR цел — загрузочник тома восстанавливается из копии (база+6/база+12).\n"
-                "3. Если MBR стёрт — программа ищет живой загрузочник на типовых LBA\n"
-                "   (2048 и др.) и пересоздаёт MBR поверх него.\n\n"
+                "3. Если MBR стёрт или содержит мусорную запись — программа ищет живой загрузочник\n"
+                "   на типовых LBA (2048 и др.) и пересоздаёт MBR поверх него.\n\n"
                 "Продолжить?"):
             return
 
@@ -4466,22 +4512,39 @@ class ModernChipGenius:
 
     def export_handoff(self):
         data = export_handoff_data(self)
-        path = filedialog.asksaveasfilename(
-            defaultextension=".json", filetypes=[("Досье ChipGenius", "*.json")],
-            initialfile=time.strftime("handoff_%Y%m%d_%H%M%S.json"),
-            initialdir=get_app_dir(),
-            title="Куда сохранить досье для доработки")
-        if not path:
-            return
+        path = os.path.join(get_app_dir(), "handoff.json")
         try:
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(data, f, ensure_ascii=False, indent=2)
-            self.journal_write(f"Досье сохранено: {path}")
-            if messagebox.askyesno("Досье готово",
-                                   f"Сохранено:\n{path}\n\nОткрыть папку?"):
-                os.startfile(get_app_dir())
         except Exception as e:
             messagebox.showerror("Ошибка", str(e))
+            return
+        self.journal_write(f"Досье сохранено: {path}")
+        self.upload_handoff_worker(path)
+
+    def upload_handoff_worker(self, path):
+        def work():
+            link = None
+            try:
+                link = http_post_file(HANDOFF_UPLOAD_URL, path)
+                self.journal_write(f"Досье выгружено в интернет: {link}")
+            except Exception as e:
+                self.journal_write(f"Досье: выгрузка в интернет не удалась ({e})")
+            try:
+                text = fetch_url_text(REMOTE_PATCH_URL)
+                patch = json.loads(text)
+                if patch.get("kind") == "modern_chipgenius_patch":
+                    ppath = os.path.join(get_app_dir(), "patch_auto.json")
+                    with open(ppath, "w", encoding="utf-8") as f:
+                        f.write(text)
+                    report = apply_patch_file(self, ppath)
+                    self.journal_write("Автообновление: " + " | ".join(report))
+                    self.safe_scan()
+                else:
+                    self.journal_write("Автообновление: файла обновления пока нет — досье ждёт обработки")
+            except Exception as e:
+                self.journal_write(f"Автообновление: скачать файл обновления не удалось ({e})")
+        threading.Thread(target=work, daemon=True).start()
 
     def load_patch(self):
         path = filedialog.askopenfilename(
