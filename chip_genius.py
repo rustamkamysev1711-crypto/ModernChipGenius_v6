@@ -47,10 +47,10 @@ REMOTE_PATCH_URL = (
     "https://raw.githubusercontent.com/rustamkamyshev1711-crypto/"
     "ModernChipGenius_v6/main/patch.json"
 )
-APP_VERSION = "8.24"
+APP_VERSION = "8.25"
+PATCH_FORMAT = 1
 MARKING_IMAGE_URL = "https://www.bestfree.ru/article/device/FlashRepair_11_small.png"
 MARKING_IMAGE_PATH = os.path.join(get_app_dir(), "markings", "flash_repair.png")
-PATCH_FORMAT = 1
 
 
 def log_file(msg):
@@ -890,8 +890,9 @@ IOCTL_DISK_GET_LENGTH_INFO = 0x0007405C
 IOCTL_DISK_UPDATE_PROPERTIES = 0x00070140
 
 CM_DRP_ADDRESS = 0x19
-GUID_DEVINTERFACE_USB_HUB = "f18a0e88-c30c-11d0-8b2b-00aa003026a4"
-IOCTL_USB_GET_DESCRIPTOR_FROM_NODE_CONNECTION = 0x00220034
+GUID_DEVINTERFACE_USB_HUB = "f18a0e88-c30c-11d0-8815-00a0c906bed8"
+IOCTL_USB_GET_DESCRIPTOR_FROM_NODE_CONNECTION = 0x00220410
+IOCTL_USB_GET_NODE_CONNECTION_INFORMATION_EX = 0x00220448
 
 
 class SCSI_PASS_THROUGH_DIRECT(ctypes.Structure):
@@ -1239,7 +1240,10 @@ def read_capacity(handle):
 
 def get_usb_info(vid, pid, did=None, log_cb=None):
     """Скорость шины и максимальный ток: перечисляем все хабы через SetupAPI
-    и на каждом опрашиваем порты 1–32, пока не найдём устройство с нашим VID:PID."""
+    и на каждом опрашиваем порты 1–32, пока не найдём устройство с нашим VID:PID.
+    Скорость берём из реального согласования (IOCTL
+    USB_GET_NODE_CONNECTION_INFORMATION_EX, поле Speed), ток — из
+    bMaxPower конфиг-дескриптора (байт 8)."""
     if log_cb is None:
         log_cb = log_file
     result = {"speed": None, "max_current": None, "port": None}
@@ -1258,6 +1262,7 @@ def get_usb_info(vid, pid, did=None, log_cb=None):
         return None if h in (INVALID_HANDLE_VALUE, 0xFFFFFFFFFFFFFFFF) else h
 
     def get_desc(hub, portn, wvalue, length):
+        # USB_DESCRIPTOR_REQUEST: ConnectionIndex + SetupPacket(8 байт)
         req = ctypes.create_string_buffer(12 + length)
         ctypes.memmove(req, ctypes.byref(wintypes.DWORD(portn)), 4)
         setup = bytes([0x80, 0x06, wvalue & 0xFF, (wvalue >> 8) & 0xFF,
@@ -1270,6 +1275,26 @@ def get_usb_info(vid, pid, did=None, log_cb=None):
             return None
         return req.raw[12:12 + ret.value]
 
+    def get_conn_info(hub, portn):
+        # USB_NODE_CONNECTION_INFORMATION_EX: ConnectionIndex(4) +
+        # DeviceDescriptor(18) + CurrentConfigurationIndex(1) + Speed(1).
+        req = ctypes.create_string_buffer(4)
+        ctypes.memmove(req, ctypes.byref(wintypes.DWORD(portn)), 4)
+        out = ctypes.create_string_buffer(256)
+        ret = wintypes.DWORD(0)
+        if not kernel32.DeviceIoControl(
+                hub, IOCTL_USB_GET_NODE_CONNECTION_INFORMATION_EX,
+                req, 4, out, 256, ctypes.byref(ret), None):
+            return None
+        if ret.value < 24:
+            return None
+        return out.raw[:ret.value]
+
+    speed_names = {0: "USB Full Speed (1.5 Мбит/с)",
+                   1: "USB Low Speed (12 Мбит/с)",
+                   2: "High Speed (480 Мбит/с)",
+                   3: "SuperSpeed (5 Гбит/с, USB 3.0)"}
+
     for hub_path in enumerate_hub_interfaces(log_cb):
         hub = open_hub(hub_path)
         if hub is None:
@@ -1281,19 +1306,29 @@ def get_usb_info(vid, pid, did=None, log_cb=None):
                 if d and len(d) >= 12:
                     if (d[8] | (d[9] << 8)) == vid_i and (d[10] | (d[11] << 8)) == pid_i:
                         result["port"] = p
-                        cfg = get_desc(hub, p, 0x0200, 64)
                         bcd_usb = d[2] | (d[3] << 8)
-                        if bcd_usb >= 0x0320:
-                            result["speed"] = "USB 3.2 (SuperSpeed+, до 20 Гбит/с)"
-                        elif bcd_usb >= 0x0310:
-                            result["speed"] = "USB 3.1 (SuperSpeed+, до 10 Гбит/с)"
-                        elif bcd_usb >= 0x0300:
-                            result["speed"] = "USB 3.0 (SuperSpeed, до 5 Гбит/с)"
-                        else:
-                            result["speed"] = "USB 2.0 (High-Speed, до 480 Мбит/с)"
-                        if cfg and len(cfg) >= 8:
+                        cfg = get_desc(hub, p, 0x0200, 64)
+                        # Реальная скорость из поля Speed (байт 23 структуры EX).
+                        ci = get_conn_info(hub, p)
+                        if ci is not None:
+                            sp = ci[23]
+                            if sp in speed_names:
+                                result["speed"] = speed_names[sp]
+                        # Запасной путь: вывод из версии дескриптора.
+                        if result["speed"] is None:
+                            if bcd_usb >= 0x0320:
+                                result["speed"] = "USB 3.2 (SuperSpeed+, до 20 Гбит/с)"
+                            elif bcd_usb >= 0x0310:
+                                result["speed"] = "USB 3.1 (SuperSpeed+, до 10 Гбит/с)"
+                            elif bcd_usb >= 0x0300:
+                                result["speed"] = "USB 3.0 (SuperSpeed, до 5 Гбит/с)"
+                            else:
+                                result["speed"] = "USB 2.0 (High-Speed, до 480 Мбит/с)"
+                        # Ток: bMaxPower — байт 8 конфиг-дескриптора
+                        # (после bLength, bDescriptorType, wValue, wIndex, wLength).
+                        if cfg and len(cfg) >= 9:
                             mult = 8 if bcd_usb >= 0x0300 else 2
-                            result["max_current"] = cfg[7] * mult
+                            result["max_current"] = cfg[8] * mult
                         log_cb(f"USB-инфо: устройство найдено на хабе …{hub_path[-48:]}, порт {p}")
                         return result
         finally:
@@ -3937,9 +3972,8 @@ class ModernChipGenius:
     # ---------- Маркировка чипов ----------
 
     def _get_marking_image(self, parent):
-        """Возвращает PhotoImage с картинкой-примером или None.
-
-        Порядок: кэш на диске -> скачивание. Любая ошибка даёт None:
+        """PhotoImage с картинкой-примером или None.
+        Порядок: кэш на диске -> скачивание. Ошибки дают None —
         диалог остаётся текстовым и не падает."""
         # 1. Кэш: если файл уже скачан, читаем его
         if os.path.isfile(MARKING_IMAGE_PATH):
@@ -3975,7 +4009,7 @@ class ModernChipGenius:
                 pass
         g = MARKING_GUIDE.get(family, MARKING_GUIDE["Неизвестно"])
 
-        # --- своё окно вместо messagebox (messagebox картинки не умеет) ---
+        # Своё окно вместо messagebox: messagebox картинки не показывает.
         win = tk.Toplevel(self.root)
         win.title(f"Маркировка чипов — {family}")
         win.resizable(False, False)
@@ -4008,14 +4042,13 @@ class ModernChipGenius:
         btns = ttk.Frame(frame)
         btns.pack(fill=tk.X, pady=(10, 0))
 
-        def _open_db():
+        def open_db():
             webbrowser.open(BESTFREE_REPAIR_URL)
             self.journal_write(f"Открыта база bestfree.ru: {BESTFREE_REPAIR_URL}")
 
         ttk.Button(btns, text="Открыть базу в браузере",
-                   command=_open_db).pack(side=tk.LEFT)
-        ttk.Button(btns, text="Закрыть",
-                   command=win.destroy).pack(side=tk.RIGHT)
+                   command=open_db).pack(side=tk.LEFT)
+        ttk.Button(btns, text="Закрыть", command=win.destroy).pack(side=tk.RIGHT)
 
     # ---------- Ссылка на прошивку ----------
 
