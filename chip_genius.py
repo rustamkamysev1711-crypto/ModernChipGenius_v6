@@ -47,7 +47,7 @@ REMOTE_PATCH_URL = (
     "https://raw.githubusercontent.com/rustamkamyshev1711-crypto/"
     "ModernChipGenius_v6/main/patch.json"
 )
-APP_VERSION = "8.28"
+APP_VERSION = "8.30"
 MARKING_IMAGE_URL = "https://www.bestfree.ru/article/device/FlashRepair_11_small.png"
 MARKING_IMAGE_PATH = os.path.join(get_app_dir(), "markings", "flash_repair.png")
 PATCH_FORMAT = 1
@@ -810,8 +810,30 @@ def detect_alcor_chipcode(raw):
     return None
 
 
+def looks_like_alcor_config(raw):
+    """Лесенка A1..AB с нулевыми разделителями — конфигурационная таблица
+    контроллера Alcor (chip-code E512 и т. п.). Из неё Flash ID извлекать
+    нельзя: совпадения (как 074000E5 со смещения 1) — случайные байты
+    префикса, а не память."""
+    if not raw or len(raw) < 24:
+        return False
+    pos = 0
+    for code in range(0xA1, 0xAC):
+        found = -1
+        for j in range(pos, min(pos + 8, len(raw))):
+            if raw[j] == code:
+                found = j
+                break
+        if found < 0:
+            return False
+        pos = found + 1
+    return True
+
+
 def find_flash_in_dump(raw, nand_db):
     if not raw:
+        return None, None
+    if looks_like_alcor_config(raw):
         return None, None
     for off in range(0, min(len(raw) - 8, 256)):
         f = decode_flash_id(raw[off:off + 8], nand_db)
@@ -892,7 +914,6 @@ IOCTL_DISK_UPDATE_PROPERTIES = 0x00070140
 CM_DRP_ADDRESS = 0x19
 GUID_DEVINTERFACE_USB_HUB = "f18a0e88-c30c-11d0-8815-00a0c906bed8"
 IOCTL_USB_GET_DESCRIPTOR_FROM_NODE_CONNECTION = 0x00220410
-IOCTL_USB_GET_NODE_CONNECTION_INFO_EX = 0x00220448
 
 
 class SCSI_PASS_THROUGH_DIRECT(ctypes.Structure):
@@ -969,29 +990,29 @@ def _make_guid(s):
 
 def enumerate_hub_interfaces(log_cb=None):
     """Перечисляет пути интерфейсов ВСЕХ USB-хабов через SetupAPI.
-    На 64-битной Windows cbSize структуры detail равен 8, на 32-битной — 6
-    (известная особенность SetupAPI). Путь читается из сырого буфера:
-    сначала пробуем смещение 4, при пустом результате — 8."""
+    Работает всегда, в отличие от CM_Get_Device_Interface_List,
+    который на некоторых системах отдаёт пустой список (CM=0)."""
     if log_cb is None:
         log_cb = log_file
     setupapi = ctypes.windll.setupapi
-    setupapi.SetupDiGetClassDevsW.restype = wintypes.HANDLE
+    # 64-битные хэндлы не влезают в 32-битный int без явных argtypes
+    # (OverflowError: int too long to convert — доказано диагностика usb_diag)
+    setupapi.SetupDiGetClassDevsW.restype = ctypes.c_void_p
     setupapi.SetupDiGetClassDevsW.argtypes = [
-        ctypes.c_void_p, wintypes.PCWSTR, wintypes.HWND, wintypes.DWORD]
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD]
     setupapi.SetupDiEnumDeviceInterfaces.argtypes = [
-        wintypes.HANDLE, wintypes.LPVOID, ctypes.c_void_p,
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
         wintypes.DWORD, ctypes.c_void_p]
     setupapi.SetupDiGetDeviceInterfaceDetailW.argtypes = [
-        wintypes.HANDLE, ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
         wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p]
+    setupapi.SetupDiDestroyDeviceInfoList.argtypes = [ctypes.c_void_p]
     g = _make_guid(GUID_DEVINTERFACE_USB_HUB)
     hdev = setupapi.SetupDiGetClassDevsW(
         ctypes.byref(g), None, None, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE)
-    if not hdev:
-        log_cb(f"USB-инфо: SetupDiGetClassDevs не открыл список хабов "
-               f"(Код {ctypes.GetLastError()})")
+    if not hdev or hdev == 0xFFFFFFFFFFFFFFFF:
+        log_cb("USB-инфо: SetupDiGetClassDevs не открыл список хабов")
         return []
-    cbsize = 8 if ctypes.sizeof(ctypes.c_void_p) == 8 else 6
     paths = []
     try:
         idx = 0
@@ -1000,9 +1021,6 @@ def enumerate_hub_interfaces(log_cb=None):
             di.cbSize = ctypes.sizeof(SP_DEVICE_INTERFACE_DATA)
             if not setupapi.SetupDiEnumDeviceInterfaces(
                     hdev, None, ctypes.byref(g), idx, ctypes.byref(di)):
-                if idx == 0:
-                    log_cb(f"USB-инфо: перечисление интерфейсов вернуло ошибку "
-                           f"(Код {ctypes.GetLastError()})")
                 break
             need = wintypes.DWORD(0)
             setupapi.SetupDiGetDeviceInterfaceDetailW(
@@ -1011,33 +1029,35 @@ def enumerate_hub_interfaces(log_cb=None):
                 idx += 1
                 continue
             buf = ctypes.create_string_buffer(need.value)
-            ctypes.memmove(buf, ctypes.byref(wintypes.DWORD(cbsize)), 4)
+            cb = 8 if ctypes.sizeof(ctypes.c_void_p) == 8 else 6
+            ctypes.memmove(buf, ctypes.byref(wintypes.DWORD(cb)), 4)
             ok = setupapi.SetupDiGetDeviceInterfaceDetailW(
                 hdev, ctypes.byref(di), buf, need.value,
                 ctypes.byref(need), None)
             if ok:
-                path = None
-                for off in (4, 8):
-                    try:
-                        p = ctypes.wstring_at(ctypes.addressof(buf) + off)
-                    except Exception:
-                        continue
-                    if p.startswith("\\\\?\\"):
-                        path = p
-                        break
-                if path:
+                # путь ищем в сырых байтах по префиксу \\?\ — тогда никакое
+                # смещение не испортит начало (лечит ERROR_INVALID_NAME=123)
+                path = ""
+                try:
+                    raw_b = buf.raw[:need.value]
+                    pat = "\\\\?\\".encode("utf-16-le")
+                    i0 = raw_b.find(pat)
+                    if i0 >= 0 and i0 % 2 == 0:
+                        path = raw_b[i0:].decode(
+                            "utf-16-le", errors="ignore").split("\x00")[0]
+                except Exception:
+                    path = ""
+                if path.startswith("\\\\?\\"):
                     paths.append(path)
-            else:
-                if idx == 0:
-                    log_cb(f"USB-инфо: чтение пути интерфейса вернуло ошибку "
-                           f"(Код {ctypes.GetLastError()})")
+                elif path:
+                    log_cb(f"USB-инфо: странный путь хаба: {path[:60]!r}")
             idx += 1
     finally:
         setupapi.SetupDiDestroyDeviceInfoList(hdev)
-    if not paths:
-        log_cb("USB-инфо: интерфейсы хабов SetupAPI не нашёл")
-    else:
+    if paths:
         log_cb(f"USB-инфо: найдено интерфейсов хабов: {len(paths)}")
+    else:
+        log_cb("USB-инфо: интерфейсы хабов SetupAPI не нашёл")
     return paths
 
 
@@ -1274,36 +1294,20 @@ def get_usb_info(vid, pid, did=None, log_cb=None):
     result = {"speed": None, "max_current": None, "port": None}
     kernel32 = ctypes.windll.kernel32
     kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.DeviceIoControl.argtypes = [
+        ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+        ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p]
     vid_i, pid_i = int(vid, 16), int(pid, 16)
 
     def open_hub(path):
-        h = kernel32.CreateFileW(path, GENERIC_READ | GENERIC_WRITE,
-                                 FILE_SHARE_READ | FILE_SHARE_WRITE, None,
-                                 OPEN_EXISTING, 0, None)
-        if h in (INVALID_HANDLE_VALUE, 0xFFFFFFFFFFFFFFFF):
-            h = kernel32.CreateFileW(path, GENERIC_READ,
+        # доступ 0 открывает хаб всегда, не зависит от прав (как USBView)
+        for access in (0, GENERIC_READ, GENERIC_READ | GENERIC_WRITE):
+            h = kernel32.CreateFileW(path, access,
                                      FILE_SHARE_READ | FILE_SHARE_WRITE, None,
                                      OPEN_EXISTING, 0, None)
-        return None if h in (INVALID_HANDLE_VALUE, 0xFFFFFFFFFFFFFFFF) else h
-
-    def get_conn_speed(hub, portn):
-        """Реальная согласованная скорость через
-        IOCTL_USB_GET_NODE_CONNECTION_INFORMATION_EX: 0=Full, 1=Low,
-        2=High, 3=SuperSpeed (поле Speed на смещении 24)."""
-        buf = ctypes.create_string_buffer(512)
-        ctypes.memmove(buf, ctypes.byref(wintypes.DWORD(portn)), 4)
-        ret = wintypes.DWORD(0)
-        if not kernel32.DeviceIoControl(
-                hub, IOCTL_USB_GET_NODE_CONNECTION_INFO_EX,
-                buf, 512, buf, 512, ctypes.byref(ret), None):
-            return None
-        raw = buf.raw
-        if len(raw) < 25:
-            return None
-        return {0: "Full-Speed (12 Мбит/с)",
-                1: "Low-Speed (1.5 Мбит/с)",
-                2: "High-Speed (480 Мбит/с)",
-                3: "SuperSpeed (5 Гбит/с)"}.get(raw[24])
+            if h not in (INVALID_HANDLE_VALUE, 0xFFFFFFFFFFFFFFFF):
+                return h
+        return None
 
     def get_desc(hub, portn, wvalue, length):
         req = ctypes.create_string_buffer(12 + length)
@@ -1321,7 +1325,7 @@ def get_usb_info(vid, pid, did=None, log_cb=None):
     for hub_path in enumerate_hub_interfaces(log_cb):
         hub = open_hub(hub_path)
         if hub is None:
-            log_cb(f"USB-инфо: хаб …{hub_path[-48:]} не открылся (Код {ctypes.GetLastError()})")
+            log_cb(f"USB-инфо: хаб {hub_path[:16]!r}…{hub_path[-48:]} не открылся (Код {ctypes.GetLastError()})")
             continue
         try:
             for p in range(1, 33):
@@ -1331,10 +1335,7 @@ def get_usb_info(vid, pid, did=None, log_cb=None):
                         result["port"] = p
                         cfg = get_desc(hub, p, 0x0200, 64)
                         bcd_usb = d[2] | (d[3] << 8)
-                        real = get_conn_speed(hub, p)
-                        if real:
-                            result["speed"] = real
-                        elif bcd_usb >= 0x0320:
+                        if bcd_usb >= 0x0320:
                             result["speed"] = "USB 3.2 (SuperSpeed+, до 20 Гбит/с)"
                         elif bcd_usb >= 0x0310:
                             result["speed"] = "USB 3.1 (SuperSpeed+, до 10 Гбит/с)"
@@ -1342,6 +1343,27 @@ def get_usb_info(vid, pid, did=None, log_cb=None):
                             result["speed"] = "USB 3.0 (SuperSpeed, до 5 Гбит/с)"
                         else:
                             result["speed"] = "USB 2.0 (High-Speed, до 480 Мбит/с)"
+                        # Реальная скорость согласования — как Current Speed
+                        # в оригинальном ChipGenius (поле Speed структуры
+                        # USB_NODE_CONNECTION_INFORMATION_EX, 0x00220448)
+                        try:
+                            conn = ctypes.create_string_buffer(512)
+                            ctypes.memmove(conn, ctypes.byref(wintypes.DWORD(p)), 4)
+                            ret_n = wintypes.DWORD(0)
+                            if kernel32.DeviceIoControl(
+                                    hub, 0x00220448, conn, 512, conn, 512,
+                                    ctypes.byref(ret_n), None) and ret_n.value > 28:
+                                sp = conn.raw[28]
+                                sp_name = {
+                                    0: "Low-Speed (1.5 Мбит/с)",
+                                    1: "Full-Speed (12 Мбит/с)",
+                                    2: "High-Speed (480 Мбит/с)",
+                                    3: "SuperSpeed (5 Гбит/с)",
+                                    4: "SuperSpeed+ (10 Гбит/с)"}.get(sp)
+                                if sp_name:
+                                    result["speed"] = sp_name
+                        except Exception:
+                            pass
                         if cfg and len(cfg) >= 9:
                             mult = 8 if bcd_usb >= 0x0300 else 2
                             result["max_current"] = cfg[8] * mult
