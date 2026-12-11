@@ -59,7 +59,7 @@ REMOTE_PATCH_URL = (
     "https://raw.githubusercontent.com/rustamkamyshev1711-crypto/"
     "ModernChipGenius_v6/main/patch.json"
 )
-APP_VERSION = "8.36"
+APP_VERSION = "8.42"
 MARKING_IMAGE_URL = "https://www.bestfree.ru/article/device/FlashRepair_11_small.png"
 MARKING_IMAGE_PATH = os.path.join(get_app_dir(), "markings", "flash_repair.png")
 PATCH_FORMAT = 1
@@ -1105,6 +1105,7 @@ class ToolTip:
 
 
 TOOLTIPS = {
+    "Проверка на поделку": "Определяет РЕАЛЬНЫЙ объём флешки (методика H2testw/ValiDrive): пишет маркеры с адресом внутри, сверяет чтением мимо кэша Windows, ловит заворот адреса (фейк-обманку) и урезанный объём. Быстрый режим — 28 проб; полный — весь объём. ПЕРЕЗАПИСЫВАЕТ данные на диске!",
     "Полный опрос": "Перебирает ~176 вендорных команд по опкодам 0xB0–0xFF — попытка вытащить "
                     "Flash ID с контроллера, чьё семейство неизвестно. Безвредно: данные не "
                     "трогаются. Если ответов нет — контроллер отдаёт Flash ID только в MP-режиме.",
@@ -1247,6 +1248,9 @@ def open_device(drive_path):
     return handle, 0
 
 
+_LAST_SCSI_ERR = {}
+
+
 def send_raw_cdb(handle, cdb_bytes, transfer_len=512,
                  timeout=10, retries=2, retry_delay=0.3, data_out=None):
     kernel32 = ctypes.windll.kernel32
@@ -1276,13 +1280,65 @@ def send_raw_cdb(handle, cdb_bytes, transfer_len=512,
         )
         if status and sptwb.spt.ScsiStatus == 0:
             if data_out is not None:
+                _LAST_SCSI_ERR.clear()
                 return True
             raw = data_buffer.raw
             if any(b != 0x00 for b in raw) or any(b != 0xFF for b in raw):
+                _LAST_SCSI_ERR.clear()
                 return raw
+        _LAST_SCSI_ERR.clear()
+        if status and sptwb.spt.ScsiStatus != 0:
+            try:
+                slen = int(sptwb.spt.SenseInfoLength or 0) or 32
+                slen = max(1, min(slen, 32))
+                sense = ctypes.string_at(
+                    ctypes.addressof(sptwb) +
+                    SCSI_PASS_THROUGH_DIRECT_WITH_BUFFER.ucSenseBuf.offset,
+                    slen)
+                _LAST_SCSI_ERR["scsi_status"] = int(sptwb.spt.ScsiStatus)
+                _LAST_SCSI_ERR["sense"] = sense.hex()
+                _LAST_SCSI_ERR["cdb"] = int(cdb_bytes[0])
+            except Exception:
+                pass
         if attempt < max(1, retries) - 1:
             time.sleep(retry_delay)
     return None
+
+
+def explain_sense(err=None):
+    """Человекочитаемая причина последнего отказа SCSI (по sense-данным)."""
+    try:
+        e = err or _LAST_SCSI_ERR
+        if not e or not e.get("sense"):
+            return ""
+        sb = bytes.fromhex(e["sense"])
+        if not sb:
+            return ""
+        if sb[0] in (0x70, 0x71):
+            key, asc, ascq = sb[2] & 0x0F, sb[12], sb[13]
+        elif sb[0] in (0x72, 0x73):
+            key, asc, ascq = sb[1] & 0x0F, sb[2], sb[3]
+        else:
+            key, asc, ascq = 0, 0, 0
+        if asc == 0x27 or key == 0x07:
+            return ("WRITE PROTECT (ASC 0x27) — носитель в режиме защиты от записи: "
+                    "снимите защиту или перепрошейте в MP-утилите без Write Protect")
+        if asc == 0x3A or (key == 0x02 and asc == 0x04):
+            return ("NOT READY (ASC 0x3A) — носитель не предъявлен: "
+                    "переподключите флешку или нужен MP-режим")
+        if key == 0x03:
+            return "MEDIUM ERROR — сбой памяти при записи (умирающая NAND)"
+        if key == 0x05:
+            return "ILLEGAL REQUEST (ASC 0x%02X/0x%02X) — контроллер не принял команду" % (asc, ascq)
+        if key == 0x06:
+            return "UNIT ATTENTION — устройство только что сменило состояние, повторите тест"
+        if key == 0x04:
+            return "HARDWARE ERROR — аппаратный сбой контроллера"
+        if key == 0x0B:
+            return "ABORTED COMMAND — команда прервана, повторите"
+        return "sense: %s (статус 0x%02X)" % (e["sense"][:32], e.get("scsi_status", 0))
+    except Exception:
+        return ""
 
 
 def read_capacity(handle):
@@ -1371,7 +1427,7 @@ def _fake_wrap_probe(handle, claimed_bytes, chunk_sec, cancel):
     # Активная проба заворота: для степеней двойки R пишем маркер в R/2,
     # затем в R/2 + R; если R/2 затёрт — реальный объём равен R.
     for exp in range(0, 40):
-        r_bytes = (128 * 1024 * 1024) << exp
+        r_bytes = (256 * 1024) << exp
         if r_bytes >= claimed_bytes // 2:
             return None
         if cancel is not None and cancel.is_set():
@@ -1424,7 +1480,9 @@ def fake_capacity_test(handle, total_bytes, full=False, progress_cb=None,
             return res
         lba = c * chunk_lba
         if not _fake_scsi_write(handle, lba, chunk_sec, _fake_marker(lba, chunk_sec)):
-            res["verdict"] = "запись не принимается — контроллер отклонил WRITE"
+            _r = explain_sense()
+            res["verdict"] = ("запись не принимается — контроллер отклонил WRITE" +
+                              (f": {_r}" if _r else ""))
             return res
         seg_bytes += chunk_sec
         if full:
@@ -3955,9 +4013,14 @@ class ModernChipGenius:
                 w1, w2 = r
                 if dev.get("ll") is None:
                     dev["ll"] = {}
-                dev["ll"]["write_speed"] = (
-                    f"запись: {w1} МБ/с (начало) / {w2} МБ/с (середина)"
-                    if w1 and w2 else "запись не идёт — контроллер отклонил WRITE")
+                if w1 and w2:
+                    dev["ll"]["write_speed"] = (
+                        f"запись: {w1} МБ/с (начало) / {w2} МБ/с (середина)")
+                else:
+                    _r = explain_sense()
+                    dev["ll"]["write_speed"] = (
+                        "запись не идёт — контроллер отклонил WRITE" +
+                        (f": {_r}" if _r else ""))
                 self.save_snapshot(dev, "тест записи")
 
                 def done():
