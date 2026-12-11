@@ -59,7 +59,7 @@ REMOTE_PATCH_URL = (
     "https://raw.githubusercontent.com/rustamkamyshev1711-crypto/"
     "ModernChipGenius_v6/main/patch.json"
 )
-APP_VERSION = "8.44"
+APP_VERSION = "8.45"
 MARKING_IMAGE_URL = "https://www.bestfree.ru/article/device/FlashRepair_11_small.png"
 MARKING_IMAGE_PATH = os.path.join(get_app_dir(), "markings", "flash_repair.png")
 PATCH_FORMAT = 1
@@ -735,6 +735,8 @@ def decode_flash_id(fid_bytes, nand_db):
     maker_hex = f"{fid_bytes[0]:02X}"
     if maker_hex == "E5":
         return None  # E5 — префикс чип-кода Alcor, а не байт производителя NAND
+    if all(fid_bytes[i] == 0x00 for i in range(1, min(4, len(fid_bytes)))):
+        return None  # мусор: нулевые байты устройства — не Flash ID (напр. 20000000)
     if maker_hex not in nand_db:
         return None
     maker_name = nand_db[maker_hex]
@@ -755,7 +757,7 @@ def decode_flash_id(fid_bytes, nand_db):
                     f"(расчёт: кристалл × {known.get('ce_count', 1)} CE)")
         if calc:
             line += f" | {calc}"
-        return {"fid_hex": fid_hex, "maker": known["maker"],
+        return {"from_db": True, "fid_hex": fid_hex, "maker": known["maker"],
                 "cell_type": known["cell"], "density": known["capacity"],
                 "fl_line": line}
 
@@ -775,7 +777,7 @@ def decode_flash_id(fid_bytes, nand_db):
     if calc_str:
         geo += f" -> {calc_str}"
     fl = f"{fid_key} - {maker_name} [{cell_str}] ({geo})"
-    return {"fid_hex": fid_hex, "maker": maker_name,
+    return {"from_db": False, "fid_hex": fid_hex, "maker": maker_name,
             "cell_type": cell_str,
             "density": f"{dens_gbit} Гбит/кристалл" if dens_gbit else "не определён",
             "fl_line": fl}
@@ -850,9 +852,34 @@ def find_flash_in_dump(raw, nand_db):
         return None, None
     for off in range(0, min(len(raw) - 8, 256)):
         f = decode_flash_id(raw[off:off + 8], nand_db)
+        if f and f.get("from_db"):
+            return f, off
+    for off in range(0, min(len(raw) - 8, 256)):
+        f = decode_flash_id(raw[off:off + 8], nand_db)
         if f:
             return f, off
     return None, None
+
+
+def flash_mismatch_note_line(flash_line, real_gb):
+    """Сверка расшифрованной ёмкости из строки Flash ID с реальным объёмом."""
+    if not flash_line or not real_gb or real_gb <= 0:
+        return None
+    m = re.search(r"([0-9]+(?:\.[0-9]+)?)\s*[MG]B", flash_line)
+    if not m:
+        return None
+    try:
+        val = float(m.group(1))
+    except ValueError:
+        return None
+    dec_gb = val / 1024.0 if "MB" in flash_line[m.start():m.end()] else val
+    if dec_gb <= 0:
+        return None
+    ratio = max(dec_gb / real_gb, real_gb / dec_gb)
+    if ratio > 2.5:
+        return (f"ID НЕ ПОДТВЕРЖДЁН: расшифровка даёт ~{dec_gb:.1f} GB при реальном "
+                f"{real_gb:.2f} GB — вероятно, в ответе служебные данные, а не Flash ID")
+    return None
 
 
 def flash_extra_blocks(fid_key):
@@ -1105,7 +1132,6 @@ class ToolTip:
 
 
 TOOLTIPS = {
-    "Проверка на поделку": "Определяет РЕАЛЬНЫЙ объём флешки (методика H2testw/ValiDrive): пишет маркеры с адресом внутри, сверяет чтением мимо кэша Windows, ловит заворот адреса (фейк-обманку) и урезанный объём. Быстрый режим — 28 проб; полный — весь объём. ПЕРЕЗАПИСЫВАЕТ данные на диске!",
     "Полный опрос": "Перебирает ~176 вендорных команд по опкодам 0xB0–0xFF — попытка вытащить "
                     "Flash ID с контроллера, чьё семейство неизвестно. Безвредно: данные не "
                     "трогаются. Если ответов нет — контроллер отдаёт Flash ID только в MP-режиме.",
@@ -1150,6 +1176,9 @@ TOOLTIPS = {
                           "Чинит фантомную разметку и готовит флешку к MP-утилите.",
     "Захват команд": "Записывает вендорные команды, которые MP-утилита шлёт флешке (нужен USBPcap). "
                      "Потом эти команды программа сможет слать сама.",
+    "Flash ID": "Быстрый опрос вендорных команд с приоритетом по VID вашего контроллера: "
+                "достаёт Flash ID памяти, если контроллер его отдаёт. Данные не трогаются. "
+                "Быстрее «Полного опроса».",
     "Запомнить устройство": "Сохраняет контроллер, Flash ID и данные флешки в базу (usb_ids.json) — "
                             "при следующем подключении подставятся автоматически.",
     "Забыть устройство": "Удаляет сохранённую запись о флешке из базы.",
@@ -1247,13 +1276,59 @@ def open_device(drive_path):
         return None, ctypes.GetLastError()
     return handle, 0
 
+_LAST_SCSI_ERR = {"sense": None, "os": None}
 
-_LAST_SCSI_ERR = {}
+
+def explain_sense(sense=None, os_err=None):
+    """Расшифровка последнего отказа SCSI/ОС для вердиктов. Возвращает
+    текст-причину или пустую строку, если причин нет."""
+    if sense is None and os_err is None:
+        st = _LAST_SCSI_ERR or {}
+        sense, os_err = st.get("sense"), st.get("os")
+    notes = []
+    if os_err is not None:
+        m = {19: "WRITE PROTECT — том защищён от записи (снимите WP в MP-утилите)",
+             5: "отказ доступа — запустите от Администратора, закройте MP-утилиты и антивирус",
+             21: "устройство не готово (NOT READY)",
+             23: "сбой CRC при обмене с устройством",
+             1117: "сбой ввода-вывода (I/O device error)"}
+        notes.append(m.get(os_err, f"код ошибки Windows {os_err}"))
+    if sense:
+        b = bytes(sense)
+        hx = " ".join(f"{x:02X}" for x in b[:18])
+        if b[0] in (0x70, 0x71):
+            key = (b[2] & 0x0F) if len(b) > 2 else 0
+            asc = b[12] if len(b) > 12 else 0
+            ascq = b[13] if len(b) > 13 else 0
+            if (key == 7 or asc == 0x27):
+                notes.append(f"WRITE PROTECT — запись запрещена контроллером (sense {hx})")
+            elif key == 2 and asc == 0x04:
+                notes.append(f"NOT READY — носитель не готов (sense {hx})")
+            elif key == 3 and asc == 0x11:
+                notes.append(f"MEDIUM ERROR — сбой носителя при записи (sense {hx})")
+            elif key == 5 and asc == 0x20:
+                notes.append(f"ILLEGAL REQUEST — команда не поддерживается в этом режиме (sense {hx})")
+            elif key == 6 and asc == 0x28:
+                notes.append(f"UNIT ATTENTION — устройство сменило состояние, повторите (sense {hx})")
+            elif key == 4 and asc == 0x44:
+                notes.append(f"внутренний сбой контроллера (sense {hx})")
+            else:
+                notes.append(f"контроллер отклонил команду без пояснений (sense {hx}, "
+                             "статус CHECK CONDITION) — типично для Phison с Write Protect "
+                             "после MP-утилиты")
+        elif b[0] in (0x72, 0x73):
+            key = (b[1] & 0x0F) if len(b) > 1 else 0
+            notes.append(f"дескрипторный sense, ключ 0x{key:02X} (sense {hx})")
+        else:
+            notes.append(f"неформатный sense ({hx})")
+    return "; ".join(notes)
 
 
 def send_raw_cdb(handle, cdb_bytes, transfer_len=512,
                  timeout=10, retries=2, retry_delay=0.3, data_out=None):
     kernel32 = ctypes.windll.kernel32
+    global _LAST_SCSI_ERR
+    _LAST_SCSI_ERR = {"sense": None, "os": None}
     for attempt in range(max(1, retries)):
         if data_out is not None:
             data_buffer = ctypes.create_string_buffer(bytes(data_out), len(data_out))
@@ -1278,95 +1353,21 @@ def send_raw_cdb(handle, cdb_bytes, transfer_len=512,
             ctypes.byref(sptwb), ctypes.sizeof(sptwb),
             ctypes.byref(bytes_returned), None,
         )
+        if not status:
+            _LAST_SCSI_ERR = {"sense": None, "os": kernel32.GetLastError()}
+        elif sptwb.spt.ScsiStatus != 0:
+            _LAST_SCSI_ERR = {
+                "sense": bytes(bytearray(sptwb.ucSenseBuf))[:sptwb.spt.SenseInfoLength],
+                "os": None}
         if status and sptwb.spt.ScsiStatus == 0:
             if data_out is not None:
-                _LAST_SCSI_ERR.clear()
                 return True
             raw = data_buffer.raw
             if any(b != 0x00 for b in raw) or any(b != 0xFF for b in raw):
-                _LAST_SCSI_ERR.clear()
                 return raw
-        _LAST_SCSI_ERR.clear()
-        if status and sptwb.spt.ScsiStatus != 0:
-            try:
-                slen = int(sptwb.spt.SenseInfoLength or 0) or 32
-                slen = max(1, min(slen, 32))
-                sense = ctypes.string_at(
-                    ctypes.addressof(sptwb) +
-                    SCSI_PASS_THROUGH_DIRECT_WITH_BUFFER.ucSenseBuf.offset,
-                    slen)
-                _LAST_SCSI_ERR["scsi_status"] = int(sptwb.spt.ScsiStatus)
-                _LAST_SCSI_ERR["sense"] = sense.hex()
-                _LAST_SCSI_ERR["cdb"] = int(cdb_bytes[0])
-            except Exception:
-                pass
-        if not status:
-            # Отказ на уровне драйвера ОС: sense не приходит, но код ошибки
-            # Windows называет причину (19 = WRITE PROTECT и т. д.)
-            try:
-                os_err = int(kernel32.GetLastError())
-                _LAST_SCSI_ERR["os_error"] = os_err
-                _LAST_SCSI_ERR["cdb"] = int(cdb_bytes[0])
-            except Exception:
-                pass
         if attempt < max(1, retries) - 1:
             time.sleep(retry_delay)
     return None
-
-
-def explain_sense(err=None):
-    """Человекочитаемая причина последнего отказа SCSI (по sense-данным)."""
-    try:
-        e = err or _LAST_SCSI_ERR
-        if not e:
-            return ""
-        if not e.get("sense"):
-            code = e.get("os_error")
-            if code is not None:
-                code = int(code)
-                if code == 19:
-                    return ("WRITE PROTECT (ошибка ОС 19) — накопитель в режиме защиты "
-                            "от записи: перепрошейте в MP-утилите без Write Protect")
-                if code == 5:
-                    return ("ОТКАЗ ДОСТУПА (ошибка ОС 5) — запустите программу от администратора, "
-                            "закройте MP-утилиты и антивирус")
-                if code == 21:
-                    return "NOT READY (ошибка ОС 21) — устройство не готово, переподключите флешку"
-                if code == 23:
-                    return "СБОЙ CRC (ошибка ОС 23) — порченые данные на шине, попробуйте другой порт"
-                if code == 1117:
-                    return "СБОЙ ВВОДА-ВЫВОДА (ошибка ОС 1117) — контроллер отверг операцию"
-                return ("команда отклонена на уровне драйвера Windows (код %d); "
-                        "sense пуст — вероятен Write Protect от MP-утилиты" % code)
-            return "sense пуст — команда отклонена до контроллера; вероятен Write Protect от MP-утилиты"
-        sb = bytes.fromhex(e["sense"])
-        if not sb:
-            return ""
-        if sb[0] in (0x70, 0x71):
-            key, asc, ascq = sb[2] & 0x0F, sb[12], sb[13]
-        elif sb[0] in (0x72, 0x73):
-            key, asc, ascq = sb[1] & 0x0F, sb[2], sb[3]
-        else:
-            key, asc, ascq = 0, 0, 0
-        if asc == 0x27 or key == 0x07:
-            return ("WRITE PROTECT (ASC 0x27) — носитель в режиме защиты от записи: "
-                    "снимите защиту или перепрошейте в MP-утилите без Write Protect")
-        if asc == 0x3A or (key == 0x02 and asc == 0x04):
-            return ("NOT READY (ASC 0x3A) — носитель не предъявлен: "
-                    "переподключите флешку или нужен MP-режим")
-        if key == 0x03:
-            return "MEDIUM ERROR — сбой памяти при записи (умирающая NAND)"
-        if key == 0x05:
-            return "ILLEGAL REQUEST (ASC 0x%02X/0x%02X) — контроллер не принял команду" % (asc, ascq)
-        if key == 0x06:
-            return "UNIT ATTENTION — устройство только что сменило состояние, повторите тест"
-        if key == 0x04:
-            return "HARDWARE ERROR — аппаратный сбой контроллера"
-        if key == 0x0B:
-            return "ABORTED COMMAND — команда прервана, повторите"
-        return "sense: %s (статус 0x%02X)" % (e["sense"][:32], e.get("scsi_status", 0))
-    except Exception:
-        return ""
 
 
 def read_capacity(handle):
@@ -4041,14 +4042,12 @@ class ModernChipGenius:
                 w1, w2 = r
                 if dev.get("ll") is None:
                     dev["ll"] = {}
-                if w1 and w2:
-                    dev["ll"]["write_speed"] = (
-                        f"запись: {w1} МБ/с (начало) / {w2} МБ/с (середина)")
-                else:
-                    _r = explain_sense()
-                    dev["ll"]["write_speed"] = (
-                        "запись не идёт — контроллер отклонил WRITE" +
-                        (f": {_r}" if _r else ""))
+                _r = explain_sense()
+                dev["ll"]["write_speed"] = (
+                    f"запись: {w1} МБ/с (начало) / {w2} МБ/с (середина)"
+                    if w1 and w2 else
+                    "запись не идёт — контроллер отклонил WRITE" +
+                    (f": {_r}" if _r else ""))
                 self.save_snapshot(dev, "тест записи")
 
                 def done():
@@ -4610,6 +4609,96 @@ class ModernChipGenius:
 
     # ---------- Полный опрос (поиск Flash ID) ----------
 
+    def flash_id_device(self):
+        sel = self.tree.selection()
+        if not sel:
+            messagebox.showinfo("Нет выбора", "Сначала выберите устройство в списке.")
+            return
+        try:
+            dev = self.devices[int(sel[0])]
+        except (ValueError, IndexError):
+            return
+        disk = dev.get("disk")
+        if not disk:
+            messagebox.showwarning("Нет диска", "Устройство не привязано к диску — опрашивать нечего.")
+            return
+        if not is_admin():
+            messagebox.showwarning("Нужен Администратор", "Опрос Flash ID требует прав Администратора.")
+            return
+        if not messagebox.askyesno(
+                "Flash ID",
+                f"Устройство: {dev['name']}\n\n"
+                "Опросит вендорные команды с приоритетом по VID контроллера\n"
+                "(быстрее полного опроса). Все запросы безвредны:\n"
+                "данные не трогаются, неподдерживаемые команды отклоняются.\n\n"
+                "Запустить?"):
+            return
+        self.cancel_event.clear()
+        self.reset_progress()
+        vid = (dev.get("vidpid") or "").upper()
+        vid = vid.split("VID_")[-1][:4] if "VID_" in vid else None
+        nand_db = getattr(self, "nand_db", None) or {}
+
+        def work():
+            handle, err = open_device(disk["id"])
+            if handle is None:
+                self.journal_write(f"Flash ID: нет доступа (Код {err})")
+                self.root.after(0, self.reset_progress)
+                return
+            found = {}
+            total = max(1, len(VENDOR_CDB_POOL))
+            order = list(VENDOR_CDB_POOL)
+            pref = {"13FE": "Phison", "058F": "Alcor", "1F75": "Innostor",
+                    "090C": "SMI", "1307": "USBest", "0D49": "Skymedi"}.get(vid)
+            if pref:
+                order.sort(key=lambda x: 0 if x[0].startswith(pref) else 1)
+            try:
+                for ci, (name, cdb, offsets) in enumerate(order):
+                    if self.cancel_event.is_set():
+                        break
+                    self.root.after(0, lambda p=ci * 100.0 / total,
+                                    m=f"Flash ID: команда {ci + 1} из {total}":
+                                    self.set_progress(p, m) if hasattr(self, "set_progress") else None)
+                    raw = send_raw_cdb(handle, cdb, 512, timeout=10, retries=2)
+                    if not raw:
+                        continue
+                    f, off = find_flash_in_dump(raw, nand_db)
+                    if f:
+                        found = {"name": name, "cdb": bytes(cdb).hex(" ").upper(),
+                                 "raw": bytes(raw), "flash": f}
+                        break
+            finally:
+                try:
+                    ctypes.windll.kernel32.CloseHandle(handle)
+                except Exception:
+                    pass
+
+            def done():
+                self.reset_progress()
+                if found.get("flash"):
+                    f = found["flash"]
+                    dev.setdefault("ll", {})["flash"] = f
+                    try:
+                        self.save_snapshot(dev, "flash id")
+                    except Exception:
+                        pass
+                    self.journal_write(f"Flash ID ({found['name']}): {f['fl_line']}")
+                    messagebox.showinfo(
+                        "Flash ID",
+                        f"Ответ получен на команду «{found['name']}»:\n\n{f['fl_line']}\n\n"
+                        f"Команда: {found['cdb']}\n\n"
+                        f"Дамп: {found['raw'][:64].hex(' ').upper()}")
+                else:
+                    self.journal_write("Flash ID: не найден в обычном режиме — нужен MP-режим")
+                    messagebox.showinfo(
+                        "Flash ID",
+                        "Flash ID не найден: ни одна вендорная команда не вернула "
+                        "распознаваемый ID.\n\nКонтроллер в обычном режиме ID не отдаёт — "
+                        "запустите MP-утилиту: после Update вкладка Setting покажет реальный Flash ID.")
+            self.root.after(0, done)
+
+        threading.Thread(target=work, daemon=True).start()
+
     def full_probe_device(self):
         sel = self.tree.selection()
         if not sel:
@@ -4760,7 +4849,8 @@ class ModernChipGenius:
              ("Забыть устройство", self.forget_device),
              ("История устройства", self.show_history),
              ("Маркировка чипов", self.show_marking_guide)],
-            [("Открыть прошивку", self.open_firmware),
+            [("Flash ID", self.flash_id_device),
+             ("Открыть прошивку", self.open_firmware),
              ("Диагн. отчёт", self.export_diag),
              ("Обновить базу", lambda: self.update_db_online(silent=False)),
              ("Выгрузить досье", self.export_handoff),
@@ -4774,10 +4864,10 @@ class ModernChipGenius:
 
         pframe = ttk.Frame(self.root, padding=(10, 2))
         pframe.pack(fill=tk.X)
-        self.progress_lbl = ttk.Label(pframe, text="", anchor="w", wraplength=780)
-        self.progress_lbl.pack(side=tk.BOTTOM, fill=tk.X, padx=5)
+        self.progress_lbl = ttk.Label(pframe, text="")
+        self.progress_lbl.pack(fill=tk.X)
         self.progress = ttk.Progressbar(pframe, orient="horizontal", mode="determinate")
-        self.progress.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self.progress.pack(fill=tk.X)
 
         lbl_w = ttk.Label(self.root, text="Журнал наблюдателя USB (подключения/отвалы, прогресс операций):",
                           padding=(10, 4, 0, 0))
@@ -5180,6 +5270,12 @@ class ModernChipGenius:
 
         if flash_line:
             lines.append(f"Flash ID code      : {flash_line}")
+            if ll.get("flash") and ll["flash"].get("from_db") is False:
+                lines.append("Надёжность ID      : ID НЕ ИЗ БАЗЫ — предварительная расшифровка "
+                             "(не совпадает с базой известных чипов)")
+            _idn = flash_mismatch_note_line(flash_line, ll.get("real_gb"))
+            if _idn:
+                lines.append(f"Надёжность ID      : {_idn}")
             fid_key_for_extra = (learned.get("flash_id") or "")[:8]
             if not fid_key_for_extra and chip_info.get("flash_id"):
                 fid_key_for_extra = chip_info["flash_id"][:8]
