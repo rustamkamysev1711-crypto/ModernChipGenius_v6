@@ -47,7 +47,7 @@ REMOTE_PATCH_URL = (
     "https://raw.githubusercontent.com/rustamkamyshev1711-crypto/"
     "ModernChipGenius_v6/main/patch.json"
 )
-APP_VERSION = "8.30"
+APP_VERSION = "8.31"
 MARKING_IMAGE_URL = "https://www.bestfree.ru/article/device/FlashRepair_11_small.png"
 MARKING_IMAGE_PATH = os.path.join(get_app_dir(), "markings", "flash_repair.png")
 PATCH_FORMAT = 1
@@ -1335,6 +1335,7 @@ def get_usb_info(vid, pid, did=None, log_cb=None):
                         result["port"] = p
                         cfg = get_desc(hub, p, 0x0200, 64)
                         bcd_usb = d[2] | (d[3] << 8)
+                        result["bcd_usb"] = bcd_usb
                         if bcd_usb >= 0x0320:
                             result["speed"] = "USB 3.2 (SuperSpeed+, до 20 Гбит/с)"
                         elif bcd_usb >= 0x0310:
@@ -1352,11 +1353,11 @@ def get_usb_info(vid, pid, did=None, log_cb=None):
                             ret_n = wintypes.DWORD(0)
                             if kernel32.DeviceIoControl(
                                     hub, 0x00220448, conn, 512, conn, 512,
-                                    ctypes.byref(ret_n), None) and ret_n.value > 28:
-                                sp = conn.raw[28]
+                                    ctypes.byref(ret_n), None) and ret_n.value > 23:
+                                sp = conn.raw[23]
                                 sp_name = {
-                                    0: "Low-Speed (1.5 Мбит/с)",
-                                    1: "Full-Speed (12 Мбит/с)",
+                                    0: "Full-Speed (12 Мбит/с)",
+                                    1: "Low-Speed (1.5 Мбит/с)",
                                     2: "High-Speed (480 Мбит/с)",
                                     3: "SuperSpeed (5 Гбит/с)",
                                     4: "SuperSpeed+ (10 Гбит/с)"}.get(sp)
@@ -4694,6 +4695,16 @@ class ModernChipGenius:
             lines.append("Declared Power     : — (хабы SetupAPI недоступны)"
                          if not ui.get("port") else
                          "Declared Power     : — (устройство нашлось, ток не сообщён)")
+
+        if ui.get("port") or ui.get("speed"):
+            bcd = ui.get("bcd_usb")
+            proto = (f"USB {(bcd >> 8) & 0xFF}.{bcd & 0xFF:02X}"
+                     if bcd else "USB 2.00")
+            cur_sp = (ui.get("speed") or "").split(" (")[0].replace("-", " ")
+            lines.append(f"Protocol Version : {proto}")
+            lines.append(f"Current Speed    : {cur_sp or '—'}")
+            lines.append(f"Max Current      : {cur}mA" if cur
+                         else "Max Current      : —")
 
         for v in d.get("volumes") or []:
             lines.append(f"Том                : {v['drive']} {v['fs']}, "
