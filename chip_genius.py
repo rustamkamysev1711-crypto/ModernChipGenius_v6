@@ -59,7 +59,7 @@ REMOTE_PATCH_URL = (
     "https://raw.githubusercontent.com/rustamkamyshev1711-crypto/"
     "ModernChipGenius_v6/main/patch.json"
 )
-APP_VERSION = "8.33"
+APP_VERSION = "8.35"
 MARKING_IMAGE_URL = "https://www.bestfree.ru/article/device/FlashRepair_11_small.png"
 MARKING_IMAGE_PATH = os.path.join(get_app_dir(), "markings", "flash_repair.png")
 PATCH_FORMAT = 1
@@ -265,6 +265,7 @@ FIRMWARE_LINKS_DB = {
         ("flashboot.ru — файлы Phison", "https://flashboot.ru/files/phison/"),
     ],
     "Alcor Micro": [
+        ("usbdev.ru — AlcorMP (все сборки)", "https://www.usbdev.ru/files/alcor/alcormp/"),
         ("usbdev.ru — AlcorMP (в т.ч. 6989SNL)", "https://www.usbdev.ru/files/alcor/alcormpmd/"),
         ("usbdev.ru — все утилиты Alcor", "https://www.usbdev.ru/files/alcor/"),
     ],
@@ -1294,6 +1295,225 @@ def read_capacity(handle):
     if block_size == 0 or last_lba == 0:
         return None
     return last_lba, block_size
+
+
+
+# ---------- Проверка на поделку: реальный объём (методика H2testw/ValiDrive) ----------
+
+FAKE_MAGIC = b"MCGFAKE1"
+
+
+def _fake_marker(lba, n_sectors=8):
+    # Детерминированный маркер: в голове магия + LBA-источник.
+    # Если маркер перезаписан зеркальной записью, по голове видно, откуда он.
+    size = n_sectors * 512
+    head = FAKE_MAGIC + lba.to_bytes(8, "little")
+    buf = bytearray(size)
+    buf[0:len(head)] = head
+    h = hashlib.sha256(head).digest()
+    pos = len(head)
+    while pos < size:
+        buf[pos:pos + 32] = h
+        pos += 32
+    return bytes(buf)
+
+
+def _fake_extract_lba(data):
+    if not data or len(data) < 16 or data[0:8] != FAKE_MAGIC:
+        return None
+    return int.from_bytes(data[8:16], "little")
+
+
+def _fake_scsi_write(handle, lba, count, data):
+    cdb = [0x2A, 0,
+           (lba >> 24) & 0xFF, (lba >> 16) & 0xFF,
+           (lba >> 8) & 0xFF, lba & 0xFF,
+           0, (count >> 8) & 0xFF, count & 0xFF, 0]
+    return send_raw_cdb(handle, cdb, count * 512, data_out=data) is True
+
+
+def _fake_scsi_read(handle, lba, count):
+    cdb = [0x28, 0,
+           (lba >> 24) & 0xFF, (lba >> 16) & 0xFF,
+           (lba >> 8) & 0xFF, lba & 0xFF,
+           0, (count >> 8) & 0xFF, count & 0xFF, 0]
+    return send_raw_cdb(handle, cdb, count * 512)
+
+
+def _fake_pow2_divisor(diff):
+    # Реальные объёмы у обманок почти всегда степени двойки:
+    # diff = k * R, берём наибольшую степень двойки, делящую diff.
+    if not diff or diff <= 0:
+        return None
+    p = 1
+    while diff % (p * 2) == 0 and p * 2 <= diff:
+        p *= 2
+    return p
+
+
+def _fake_refine(handle, lo_lba, hi_lba, chunk_sec, cancel):
+    # Читающий бинарный поиск границы живой памяти:
+    # ниже границы маркер цел, выше — пусто или чужой маркер.
+    lo, hi = lo_lba, hi_lba
+    while hi - lo > 1:
+        if cancel is not None and cancel.is_set():
+            break
+        mid = (lo + hi) // 2
+        data = _fake_scsi_read(handle, mid, chunk_sec)
+        if data is not None and _fake_extract_lba(data) == mid:
+            lo = mid
+        else:
+            hi = mid
+    return lo
+
+
+def _fake_wrap_probe(handle, claimed_bytes, chunk_sec, cancel):
+    # Активная проба заворота: для степеней двойки R пишем маркер в R/2,
+    # затем в R/2 + R; если R/2 затёрт — реальный объём равен R.
+    for exp in range(0, 40):
+        r_bytes = (128 * 1024 * 1024) << exp
+        if r_bytes >= claimed_bytes // 2:
+            return None
+        if cancel is not None and cancel.is_set():
+            return None
+        lba = r_bytes // 2 // 512
+        if not _fake_scsi_write(handle, lba, chunk_sec, _fake_marker(lba, chunk_sec)):
+            return None
+        lba2 = (r_bytes // 2 + r_bytes) // 512
+        if not _fake_scsi_write(handle, lba2, chunk_sec, _fake_marker(lba2, chunk_sec)):
+            return None
+        data = _fake_scsi_read(handle, lba, chunk_sec)
+        if data is None or _fake_extract_lba(data) != lba:
+            return r_bytes
+    return None
+
+
+def fake_capacity_test(handle, total_bytes, full=False, progress_cb=None,
+                       log_cb=None, cancel=None):
+    # Реальный объём: маркеры с адресом внутри пишутся через SCSI WRITE(10)
+    # и сверяются чтением SCSI READ(10) мимо кэша Windows.
+    def prog(p, t):
+        if progress_cb:
+            try:
+                progress_cb(p, t)
+            except Exception:
+                pass
+
+    sec = 512
+    res = {"claimed_gb": round(total_bytes / 1024**3, 1)}
+    chunk_sec = 2048 if full else 8
+    chunk_lba = max(1, chunk_sec // sec)
+    total_lba = total_bytes // sec
+    n_chunks = max(1, total_lba // chunk_lba)
+
+    if full:
+        points = list(range(n_chunks))
+        res["mode"] = "полный (запись всего объёма)"
+    else:
+        idx = sorted(set(int(i * (n_chunks - 1) / 27) for i in range(28)))
+        points = idx
+        res["mode"] = "быстрый (28 проб по объёму)"
+    res["points"] = len(points)
+
+    # --- фаза 1: запись маркеров (с замером скорости по сегментам)
+    t0 = time.time()
+    seg_t0, seg_bytes, speeds = time.time(), 0, []
+    for i, c in enumerate(points):
+        if cancel is not None and cancel.is_set():
+            res["verdict"] = "остановлено пользователем"
+            return res
+        lba = c * chunk_lba
+        if not _fake_scsi_write(handle, lba, chunk_sec, _fake_marker(lba, chunk_sec)):
+            res["verdict"] = "запись не принимается — контроллер отклонил WRITE"
+            return res
+        seg_bytes += chunk_sec
+        if full:
+            dt = time.time() - seg_t0
+            if dt >= 2.0 and seg_bytes > 0:
+                mbps = seg_bytes / 512.0 / 1024.0 / dt
+                speeds.append((round(lba * 512 / 1024**3, 1), round(mbps, 2)))
+                seg_t0, seg_bytes = time.time(), 0
+        if i % max(1, len(points) // 20) == 0:
+            prog(5 + 40 * i / max(1, len(points)),
+                 f"Запись маркеров: {i + 1}/{len(points)}")
+    res["write_mbps"] = round((len(points) * chunk_sec / 512.0 / 1024.0) /
+                              max(0.001, time.time() - t0), 2)
+    res["speed_curve"] = speeds[:24]
+
+    # --- фаза 2: сверка всех точек (проходим весь список, не останавливаясь)
+    last_good = None
+    first_dead = None
+    first_foreign = None
+    n = len(points)
+    for i, c in enumerate(points):
+        if cancel is not None and cancel.is_set():
+            res["verdict"] = "остановлено пользователем"
+            return res
+        lba = c * chunk_lba
+        data = _fake_scsi_read(handle, lba, chunk_sec)
+        if data is None:
+            if first_dead is None:
+                first_dead = lba
+        elif _fake_extract_lba(data) != lba:
+            src_lba = _fake_extract_lba(data)
+            if src_lba is not None:
+                if first_foreign is None:
+                    first_foreign = (lba, src_lba)
+            elif first_dead is None:
+                first_dead = lba
+        else:
+            last_good = lba
+        if i % max(1, n // 20) == 0:
+            prog(45 + 50 * i / max(1, n), f"Сверка чтением: {i + 1}/{n}")
+
+    details = []
+    if first_foreign is None and first_dead is None:
+        if full:
+            res["real_gb"] = res["claimed_gb"]
+            res["verdict"] = "ОБЪЁМ ПОДТВЕРЖДЁН — весь объём записан и сверён, потерь нет"
+            return res
+        r = _fake_wrap_probe(handle, total_bytes, chunk_sec, cancel)
+        if r:
+            real_gb = round(r / 1024**3, 2)
+            res["real_gb"] = real_gb
+            res["verdict"] = (f"ПОДДЕЛКА: заворот адреса — заявлено {res['claimed_gb']} GB, "
+                              f"реально ~{real_gb} GB (проба записи на R/2 и R/2+R)")
+            return res
+        res["verdict"] = ("объём подтверждён пробами и проверкой заворота (быстрый режим); "
+                          "окончательную гарантию даёт только полный режим")
+        return res
+
+    if first_foreign:
+        lba_bad, src_bad = first_foreign
+        diff = src_bad - lba_bad
+        r = _fake_pow2_divisor(diff) if diff > 0 else None
+        if r and r * 512 >= 1024**3:
+            real_gb = round(r * 512 / 1024**3, 2)
+            res["real_gb"] = real_gb
+            res["verdict"] = (f"ПОДДЕЛКА: заворот адреса — заявлено {res['claimed_gb']} GB, "
+                              f"реально ~{real_gb} GB")
+            details.append(f"маркер с адреса {src_bad * 512 // 1024**2} МБ найден по адресу "
+                           f"{lba_bad * 512 // 1024**2} МБ (сдвиг кратен {real_gb} GB)")
+        else:
+            res["verdict"] = (f"ПОДДЕЛКА: заворот адреса — маркер с {round(src_bad * 512 / 1024**2)} МБ "
+                              f"прочитан по адресу {round(lba_bad * 512 / 1024**2)} МБ; "
+                              "реальный объём меньше заявленного")
+        return res
+
+    if first_dead is not None and last_good is not None:
+        lba = _fake_refine(handle, last_good, first_dead, chunk_sec, cancel)
+        real_gb = round((lba + 1) * sec / 1024**3, 2)
+        res["real_gb"] = real_gb
+        res["verdict"] = (f"ОБЪЁМ УРЕЗАН: реальная память кончается на ~{real_gb} GB из "
+                          f"{res['claimed_gb']} GB — за границей данные не сохраняются")
+        if not full:
+            details.append("граница уточнена бинарным поиском чтения; "
+                           "для проверки зеркалирования запустите полный режим")
+        return res
+
+    res["verdict"] = ("носитель не принимает и не отдаёт данные — проверьте прошивку "
+                      "(MP-режим) и повторите проверку")
+    return res
 
 
 # ---------- USB-порт и Declared Power через SetupAPI ----------
@@ -3619,6 +3839,78 @@ class ModernChipGenius:
 
     # ---------- Тест скорости записи ----------
 
+
+    def fake_check_device(self):
+        sel = self.tree.selection()
+        if not sel:
+            messagebox.showinfo("Нет выбора", "Сначала выберите устройство в списке.")
+            return
+        try:
+            dev = self.devices[int(sel[0])]
+        except (ValueError, IndexError):
+            return
+        disk = dev.get("disk")
+        if not disk:
+            messagebox.showwarning("Нет диска", "Устройство не привязано к диску — проверять нечего.")
+            return
+        if not is_admin():
+            messagebox.showwarning("Нужен Администратор",
+                                   "Проверка на поделку требует прав Администратора.")
+            return
+        r = messagebox.askyesnocancel(
+            "Проверка на поделку",
+            f"Диск: {disk['model']} ({disk_gb_label(disk)})\n\n"
+            "ВНИМАНИЕ: тест ПЕРЕЗАПИСЫВАЕТ маркеры на носитель —\n"
+            "данные будут уничтожены.\n\n"
+            "Да — быстрый режим: 28 проб по объёму (минуты);\n"
+            "Нет — полный режим: запись всего объёма, как H2testw (часы);\n"
+            "Отмена — выйти.")
+        if r is None:
+            return
+        full = (r is False)
+        self.cancel_event.clear()
+        self.reset_progress()
+        self.journal_write("Проверка на поделку: запуск " +
+                           ("полного режима (весь объём)" if full else "быстрого режима (28 проб)"))
+
+        def work():
+            handle, err = open_device(disk["id"])
+            if handle is None:
+                self.journal_write(f"Проверка на поделку: нет доступа (Код {err})")
+                self.root.after(0, self.reset_progress)
+                return
+            try:
+                total = get_disk_size(handle)
+                if not total or total <= 0:
+                    cap = read_capacity(handle)
+                    if cap:
+                        total = (cap[0] + 1) * cap[1]
+                if not total or total <= 0:
+                    self.journal_write("Проверка на поделку: объём не определён — носитель не отвечает")
+                    self.root.after(0, self.reset_progress)
+                    return
+                res = fake_capacity_test(handle, total, full=full,
+                                         progress_cb=self.set_progress,
+                                         log_cb=self.journal_write,
+                                         cancel=self.cancel_event)
+            finally:
+                ctypes.windll.kernel32.CloseHandle(handle)
+            if dev.get("ll") is None:
+                dev["ll"] = {}
+            flash_line = (dev["ll"].get("flash") or {}).get("fl_line", "") or ""
+            m = re.search(r"Total Capacity\s*=\s*([\d.]+)\s*GB", flash_line)
+            if m:
+                res["flash_gb"] = float(m.group(1))
+            dev["ll"]["cf_check"] = res
+            self.save_snapshot(dev, "проверка на поделку")
+
+            def done():
+                self.journal_write(f"Проверка на поделку: {res.get('verdict', 'готово')}")
+                self.on_select()
+            self.root.after(0, done)
+
+        threading.Thread(target=work, daemon=True).start()
+
     def write_test_device(self):
         sel = self.tree.selection()
         if not sel:
@@ -4362,6 +4654,7 @@ class ModernChipGenius:
              ("Стоп всех процессов", self.stop_everything)],
             [("Тест поверхности", self.surface_test_device),
              ("Тест записи", self.write_test_device),
+             ("Проверка на поделку", self.fake_check_device),
              ("Извлечь накопитель", self.eject_device_handler),
              ("Проверить и подключить", self.reconnect_volume_device),
              ("Починить загрузочник", self.fix_boot_device)],
@@ -4829,6 +5122,31 @@ class ModernChipGenius:
                     lines.append(f"ВЕРДИКТ            : ОБМАНКА — реально {real} GB из заявленных {claimed} GB")
                 elif claimed > 0 and real >= claimed * 0.5:
                     lines.append(f"ВЕРДИКТ            : объём честный — реальный {real} GB соответствует заявленному")
+
+        cf = ll.get("cf_check")
+        if cf:
+            lines.append("")
+            lines.append("---- Проверка на поделку (заявлено vs реально) ----")
+            lines.append(f"Режим              : {cf.get('mode', '')}, проб: {cf.get('points', '?')}")
+            lines.append(f"Заявлено           : {cf.get('claimed_gb', '?')} GB (READ CAPACITY)")
+            if cf.get("flash_gb"):
+                fg = cf["flash_gb"]
+                cg = cf.get("claimed_gb") or 0
+                rel = ("совпадает с заявленным" if abs(fg - cg) < max(1.0, cg * 0.1)
+                       else ("МЕНЬШЕ заявленного — признак подделки" if fg < cg * 0.6
+                             else "не совпадает с заявленным"))
+                lines.append(f"Объём по чипу      : {fg} GB — {rel}")
+            if cf.get("real_gb") is not None:
+                lines.append(f"Реально (записью)  : {cf['real_gb']} GB")
+            if cf.get("write_mbps"):
+                lines.append(f"Скорость записи    : {cf['write_mbps']} МБ/с (средняя по маркерам)")
+            for sc in (cf.get("speed_curve") or [])[:6]:
+                lines.append(f"  скорость @{sc[0]} GB: {sc[1]} МБ/с")
+            if cf.get("speed_note"):
+                lines.append(f"Кэш-обвал          : {cf['speed_note']}")
+            lines.append(f"ВЕРДИКТ ОБЪЁМА     : {cf.get('verdict', '')}")
+            for det in cf.get("details", []):
+                lines.append(f"                     {det}")
 
         parts_info = ll.get("partitions")
         if parts_info:
