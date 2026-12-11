@@ -47,10 +47,10 @@ REMOTE_PATCH_URL = (
     "https://raw.githubusercontent.com/rustamkamyshev1711-crypto/"
     "ModernChipGenius_v6/main/patch.json"
 )
-APP_VERSION = "8.25"
-PATCH_FORMAT = 1
+APP_VERSION = "8.28"
 MARKING_IMAGE_URL = "https://www.bestfree.ru/article/device/FlashRepair_11_small.png"
 MARKING_IMAGE_PATH = os.path.join(get_app_dir(), "markings", "flash_repair.png")
+PATCH_FORMAT = 1
 
 
 def log_file(msg):
@@ -892,7 +892,7 @@ IOCTL_DISK_UPDATE_PROPERTIES = 0x00070140
 CM_DRP_ADDRESS = 0x19
 GUID_DEVINTERFACE_USB_HUB = "f18a0e88-c30c-11d0-8815-00a0c906bed8"
 IOCTL_USB_GET_DESCRIPTOR_FROM_NODE_CONNECTION = 0x00220410
-IOCTL_USB_GET_NODE_CONNECTION_INFORMATION_EX = 0x00220448
+IOCTL_USB_GET_NODE_CONNECTION_INFO_EX = 0x00220448
 
 
 class SCSI_PASS_THROUGH_DIRECT(ctypes.Structure):
@@ -969,17 +969,29 @@ def _make_guid(s):
 
 def enumerate_hub_interfaces(log_cb=None):
     """Перечисляет пути интерфейсов ВСЕХ USB-хабов через SetupAPI.
-    Работает всегда, в отличие от CM_Get_Device_Interface_List,
-    который на некоторых системах отдаёт пустой список (CM=0)."""
+    На 64-битной Windows cbSize структуры detail равен 8, на 32-битной — 6
+    (известная особенность SetupAPI). Путь читается из сырого буфера:
+    сначала пробуем смещение 4, при пустом результате — 8."""
     if log_cb is None:
         log_cb = log_file
     setupapi = ctypes.windll.setupapi
+    setupapi.SetupDiGetClassDevsW.restype = wintypes.HANDLE
+    setupapi.SetupDiGetClassDevsW.argtypes = [
+        ctypes.c_void_p, wintypes.PCWSTR, wintypes.HWND, wintypes.DWORD]
+    setupapi.SetupDiEnumDeviceInterfaces.argtypes = [
+        wintypes.HANDLE, wintypes.LPVOID, ctypes.c_void_p,
+        wintypes.DWORD, ctypes.c_void_p]
+    setupapi.SetupDiGetDeviceInterfaceDetailW.argtypes = [
+        wintypes.HANDLE, ctypes.c_void_p, ctypes.c_void_p,
+        wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p]
     g = _make_guid(GUID_DEVINTERFACE_USB_HUB)
     hdev = setupapi.SetupDiGetClassDevsW(
         ctypes.byref(g), None, None, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE)
-    if hdev in (-1, 0xFFFFFFFFFFFFFFFF, None):
-        log_cb("USB-инфо: SetupDiGetClassDevs не открыл список хабов")
+    if not hdev:
+        log_cb(f"USB-инфо: SetupDiGetClassDevs не открыл список хабов "
+               f"(Код {ctypes.GetLastError()})")
         return []
+    cbsize = 8 if ctypes.sizeof(ctypes.c_void_p) == 8 else 6
     paths = []
     try:
         idx = 0
@@ -988,6 +1000,9 @@ def enumerate_hub_interfaces(log_cb=None):
             di.cbSize = ctypes.sizeof(SP_DEVICE_INTERFACE_DATA)
             if not setupapi.SetupDiEnumDeviceInterfaces(
                     hdev, None, ctypes.byref(g), idx, ctypes.byref(di)):
+                if idx == 0:
+                    log_cb(f"USB-инфо: перечисление интерфейсов вернуло ошибку "
+                           f"(Код {ctypes.GetLastError()})")
                 break
             need = wintypes.DWORD(0)
             setupapi.SetupDiGetDeviceInterfaceDetailW(
@@ -996,20 +1011,33 @@ def enumerate_hub_interfaces(log_cb=None):
                 idx += 1
                 continue
             buf = ctypes.create_string_buffer(need.value)
-            dd = SP_DEVICE_INTERFACE_DETAIL_DATA_W()
-            dd.cbSize = 6  # pack(1): 4 байта cbSize + 2 байта первого WCHAR
+            ctypes.memmove(buf, ctypes.byref(wintypes.DWORD(cbsize)), 4)
             ok = setupapi.SetupDiGetDeviceInterfaceDetailW(
-                hdev, ctypes.byref(di), ctypes.byref(dd), need.value,
+                hdev, ctypes.byref(di), buf, need.value,
                 ctypes.byref(need), None)
             if ok:
-                path = ctypes.wstring_at(ctypes.addressof(dd) + 4)
+                path = None
+                for off in (4, 8):
+                    try:
+                        p = ctypes.wstring_at(ctypes.addressof(buf) + off)
+                    except Exception:
+                        continue
+                    if p.startswith("\\\\?\\"):
+                        path = p
+                        break
                 if path:
                     paths.append(path)
+            else:
+                if idx == 0:
+                    log_cb(f"USB-инфо: чтение пути интерфейса вернуло ошибку "
+                           f"(Код {ctypes.GetLastError()})")
             idx += 1
     finally:
         setupapi.SetupDiDestroyDeviceInfoList(hdev)
     if not paths:
         log_cb("USB-инфо: интерфейсы хабов SetupAPI не нашёл")
+    else:
+        log_cb(f"USB-инфо: найдено интерфейсов хабов: {len(paths)}")
     return paths
 
 
@@ -1240,10 +1268,7 @@ def read_capacity(handle):
 
 def get_usb_info(vid, pid, did=None, log_cb=None):
     """Скорость шины и максимальный ток: перечисляем все хабы через SetupAPI
-    и на каждом опрашиваем порты 1–32, пока не найдём устройство с нашим VID:PID.
-    Скорость берём из реального согласования (IOCTL
-    USB_GET_NODE_CONNECTION_INFORMATION_EX, поле Speed), ток — из
-    bMaxPower конфиг-дескриптора (байт 8)."""
+    и на каждом опрашиваем порты 1–32, пока не найдём устройство с нашим VID:PID."""
     if log_cb is None:
         log_cb = log_file
     result = {"speed": None, "max_current": None, "port": None}
@@ -1261,8 +1286,26 @@ def get_usb_info(vid, pid, did=None, log_cb=None):
                                      OPEN_EXISTING, 0, None)
         return None if h in (INVALID_HANDLE_VALUE, 0xFFFFFFFFFFFFFFFF) else h
 
+    def get_conn_speed(hub, portn):
+        """Реальная согласованная скорость через
+        IOCTL_USB_GET_NODE_CONNECTION_INFORMATION_EX: 0=Full, 1=Low,
+        2=High, 3=SuperSpeed (поле Speed на смещении 24)."""
+        buf = ctypes.create_string_buffer(512)
+        ctypes.memmove(buf, ctypes.byref(wintypes.DWORD(portn)), 4)
+        ret = wintypes.DWORD(0)
+        if not kernel32.DeviceIoControl(
+                hub, IOCTL_USB_GET_NODE_CONNECTION_INFO_EX,
+                buf, 512, buf, 512, ctypes.byref(ret), None):
+            return None
+        raw = buf.raw
+        if len(raw) < 25:
+            return None
+        return {0: "Full-Speed (12 Мбит/с)",
+                1: "Low-Speed (1.5 Мбит/с)",
+                2: "High-Speed (480 Мбит/с)",
+                3: "SuperSpeed (5 Гбит/с)"}.get(raw[24])
+
     def get_desc(hub, portn, wvalue, length):
-        # USB_DESCRIPTOR_REQUEST: ConnectionIndex + SetupPacket(8 байт)
         req = ctypes.create_string_buffer(12 + length)
         ctypes.memmove(req, ctypes.byref(wintypes.DWORD(portn)), 4)
         setup = bytes([0x80, 0x06, wvalue & 0xFF, (wvalue >> 8) & 0xFF,
@@ -1275,26 +1318,6 @@ def get_usb_info(vid, pid, did=None, log_cb=None):
             return None
         return req.raw[12:12 + ret.value]
 
-    def get_conn_info(hub, portn):
-        # USB_NODE_CONNECTION_INFORMATION_EX: ConnectionIndex(4) +
-        # DeviceDescriptor(18) + CurrentConfigurationIndex(1) + Speed(1).
-        req = ctypes.create_string_buffer(4)
-        ctypes.memmove(req, ctypes.byref(wintypes.DWORD(portn)), 4)
-        out = ctypes.create_string_buffer(256)
-        ret = wintypes.DWORD(0)
-        if not kernel32.DeviceIoControl(
-                hub, IOCTL_USB_GET_NODE_CONNECTION_INFORMATION_EX,
-                req, 4, out, 256, ctypes.byref(ret), None):
-            return None
-        if ret.value < 24:
-            return None
-        return out.raw[:ret.value]
-
-    speed_names = {0: "USB Full Speed (1.5 Мбит/с)",
-                   1: "USB Low Speed (12 Мбит/с)",
-                   2: "High Speed (480 Мбит/с)",
-                   3: "SuperSpeed (5 Гбит/с, USB 3.0)"}
-
     for hub_path in enumerate_hub_interfaces(log_cb):
         hub = open_hub(hub_path)
         if hub is None:
@@ -1306,26 +1329,19 @@ def get_usb_info(vid, pid, did=None, log_cb=None):
                 if d and len(d) >= 12:
                     if (d[8] | (d[9] << 8)) == vid_i and (d[10] | (d[11] << 8)) == pid_i:
                         result["port"] = p
-                        bcd_usb = d[2] | (d[3] << 8)
                         cfg = get_desc(hub, p, 0x0200, 64)
-                        # Реальная скорость из поля Speed (байт 23 структуры EX).
-                        ci = get_conn_info(hub, p)
-                        if ci is not None:
-                            sp = ci[23]
-                            if sp in speed_names:
-                                result["speed"] = speed_names[sp]
-                        # Запасной путь: вывод из версии дескриптора.
-                        if result["speed"] is None:
-                            if bcd_usb >= 0x0320:
-                                result["speed"] = "USB 3.2 (SuperSpeed+, до 20 Гбит/с)"
-                            elif bcd_usb >= 0x0310:
-                                result["speed"] = "USB 3.1 (SuperSpeed+, до 10 Гбит/с)"
-                            elif bcd_usb >= 0x0300:
-                                result["speed"] = "USB 3.0 (SuperSpeed, до 5 Гбит/с)"
-                            else:
-                                result["speed"] = "USB 2.0 (High-Speed, до 480 Мбит/с)"
-                        # Ток: bMaxPower — байт 8 конфиг-дескриптора
-                        # (после bLength, bDescriptorType, wValue, wIndex, wLength).
+                        bcd_usb = d[2] | (d[3] << 8)
+                        real = get_conn_speed(hub, p)
+                        if real:
+                            result["speed"] = real
+                        elif bcd_usb >= 0x0320:
+                            result["speed"] = "USB 3.2 (SuperSpeed+, до 20 Гбит/с)"
+                        elif bcd_usb >= 0x0310:
+                            result["speed"] = "USB 3.1 (SuperSpeed+, до 10 Гбит/с)"
+                        elif bcd_usb >= 0x0300:
+                            result["speed"] = "USB 3.0 (SuperSpeed, до 5 Гбит/с)"
+                        else:
+                            result["speed"] = "USB 2.0 (High-Speed, до 480 Мбит/с)"
                         if cfg and len(cfg) >= 9:
                             mult = 8 if bcd_usb >= 0x0300 else 2
                             result["max_current"] = cfg[8] * mult
@@ -3972,8 +3988,9 @@ class ModernChipGenius:
     # ---------- Маркировка чипов ----------
 
     def _get_marking_image(self, parent):
-        """PhotoImage с картинкой-примером или None.
-        Порядок: кэш на диске -> скачивание. Ошибки дают None —
+        """Возвращает PhotoImage с картинкой-примером или None.
+
+        Порядок: кэш на диске -> скачивание. Любая ошибка даёт None:
         диалог остаётся текстовым и не падает."""
         # 1. Кэш: если файл уже скачан, читаем его
         if os.path.isfile(MARKING_IMAGE_PATH):
@@ -4009,7 +4026,7 @@ class ModernChipGenius:
                 pass
         g = MARKING_GUIDE.get(family, MARKING_GUIDE["Неизвестно"])
 
-        # Своё окно вместо messagebox: messagebox картинки не показывает.
+        # --- своё окно вместо messagebox (messagebox картинки не умеет) ---
         win = tk.Toplevel(self.root)
         win.title(f"Маркировка чипов — {family}")
         win.resizable(False, False)
@@ -4042,13 +4059,14 @@ class ModernChipGenius:
         btns = ttk.Frame(frame)
         btns.pack(fill=tk.X, pady=(10, 0))
 
-        def open_db():
+        def _open_db():
             webbrowser.open(BESTFREE_REPAIR_URL)
             self.journal_write(f"Открыта база bestfree.ru: {BESTFREE_REPAIR_URL}")
 
         ttk.Button(btns, text="Открыть базу в браузере",
-                   command=open_db).pack(side=tk.LEFT)
-        ttk.Button(btns, text="Закрыть", command=win.destroy).pack(side=tk.RIGHT)
+                   command=_open_db).pack(side=tk.LEFT)
+        ttk.Button(btns, text="Закрыть",
+                   command=win.destroy).pack(side=tk.RIGHT)
 
     # ---------- Ссылка на прошивку ----------
 
