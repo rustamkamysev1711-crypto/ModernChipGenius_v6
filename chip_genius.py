@@ -59,7 +59,7 @@ REMOTE_PATCH_URL = (
     "https://raw.githubusercontent.com/rustamkamyshev1711-crypto/"
     "ModernChipGenius_v6/main/patch.json"
 )
-APP_VERSION = "8.35"
+APP_VERSION = "8.36"
 MARKING_IMAGE_URL = "https://www.bestfree.ru/article/device/FlashRepair_11_small.png"
 MARKING_IMAGE_PATH = os.path.join(get_app_dir(), "markings", "flash_repair.png")
 PATCH_FORMAT = 1
@@ -4882,6 +4882,21 @@ class ModernChipGenius:
             if gen != self.probe_gen:
                 return
             vid, pid, did = dev["vid"], dev["pid"], dev["did"]
+            disk = dev.get("disk")
+            # Сначала быстрый и важный низкоуровневый опрос (Flash ID),
+            # затем медленный get_usb_info с ретраями по хабам.
+            if disk and disk.get("id"):
+                try:
+                    dev["ll"] = query_lowlevel(disk["id"], vid,
+                                               self.db.get("nand_vendors", {}),
+                                               claimed_gb=disk.get("gb"))
+                except Exception as e:
+                    dev["ll"] = {"error": f"низкоуровневый опрос не прошёл: {e}"}
+                try:
+                    dev["vol_diag"] = diagnose_volume(disk["id"])
+                except Exception:
+                    dev["vol_diag"] = None
+                self.root.after(0, lambda idx=i, d=dev: self._refresh_device(idx, d))
             try:
                 dev["usb_info"] = get_usb_info(vid, pid, did, log_cb=self.journal_write)
             except Exception:
@@ -4897,18 +4912,6 @@ class ModernChipGenius:
                 dev["bus_desc"] = get_bus_reported_desc(did)
             except Exception:
                 pass
-            disk = dev.get("disk")
-            if disk and disk.get("id"):
-                try:
-                    dev["ll"] = query_lowlevel(disk["id"], vid,
-                                               self.db.get("nand_vendors", {}),
-                                               claimed_gb=disk.get("gb"))
-                except Exception as e:
-                    dev["ll"] = {"error": f"низкоуровневый опрос не прошёл: {e}"}
-                try:
-                    dev["vol_diag"] = diagnose_volume(disk["id"])
-                except Exception:
-                    dev["vol_diag"] = None
             self.root.after(0, lambda idx=i, d=dev: self._refresh_device(idx, d))
 
     def _refresh_device(self, idx, dev):
@@ -5265,8 +5268,18 @@ class ModernChipGenius:
                 lines.append("  ответов нет        : контроллер не отдаёт Flash ID через SCSI — "
                              "доступен только через MP-утилиту (нативный режим прошивки)")
 
+        tool_txt = d.get("tool") or "определяется..."
+        if tool_txt == "определяется...":
+            hint = self.db.get("controllers", {}).get(f"{d['vid']}:{d['pid']}", "")
+            ci = d.get("chip_info") or {}
+            chip_str = "; ".join(str(x) for x in (ci.get("controller_vendor"),
+                                                  ci.get("controller_part")) if x)
+            t_fb, t_fb_src = recommend_mptool(
+                d["vid"], (f"{chip_str} ({hint})" if chip_str else hint), d["pid"])
+            tool_txt = (f"{t_fb} (низкоуровневый опрос ещё идёт — "
+                        "результат уточнится в течение минуты)")
         lines += ["-" * 76,
-                  f"Рекомендуемая утилита: {d['tool']}",
+                  f"Рекомендуемая утилита: {tool_txt}",
                   f"Где скачать          : {d.get('tool_src', SEARCH_HINT)}",
                   f"Ссылки на прошивки   : {links_str}",
                   "                     (кнопка «Открыть прошивку» запустит браузер)",
