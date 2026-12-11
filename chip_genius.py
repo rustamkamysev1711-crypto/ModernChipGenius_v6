@@ -59,7 +59,7 @@ REMOTE_PATCH_URL = (
     "https://raw.githubusercontent.com/rustamkamyshev1711-crypto/"
     "ModernChipGenius_v6/main/patch.json"
 )
-APP_VERSION = "8.42"
+APP_VERSION = "8.44"
 MARKING_IMAGE_URL = "https://www.bestfree.ru/article/device/FlashRepair_11_small.png"
 MARKING_IMAGE_PATH = os.path.join(get_app_dir(), "markings", "flash_repair.png")
 PATCH_FORMAT = 1
@@ -1300,6 +1300,15 @@ def send_raw_cdb(handle, cdb_bytes, transfer_len=512,
                 _LAST_SCSI_ERR["cdb"] = int(cdb_bytes[0])
             except Exception:
                 pass
+        if not status:
+            # Отказ на уровне драйвера ОС: sense не приходит, но код ошибки
+            # Windows называет причину (19 = WRITE PROTECT и т. д.)
+            try:
+                os_err = int(kernel32.GetLastError())
+                _LAST_SCSI_ERR["os_error"] = os_err
+                _LAST_SCSI_ERR["cdb"] = int(cdb_bytes[0])
+            except Exception:
+                pass
         if attempt < max(1, retries) - 1:
             time.sleep(retry_delay)
     return None
@@ -1309,8 +1318,27 @@ def explain_sense(err=None):
     """Человекочитаемая причина последнего отказа SCSI (по sense-данным)."""
     try:
         e = err or _LAST_SCSI_ERR
-        if not e or not e.get("sense"):
+        if not e:
             return ""
+        if not e.get("sense"):
+            code = e.get("os_error")
+            if code is not None:
+                code = int(code)
+                if code == 19:
+                    return ("WRITE PROTECT (ошибка ОС 19) — накопитель в режиме защиты "
+                            "от записи: перепрошейте в MP-утилите без Write Protect")
+                if code == 5:
+                    return ("ОТКАЗ ДОСТУПА (ошибка ОС 5) — запустите программу от администратора, "
+                            "закройте MP-утилиты и антивирус")
+                if code == 21:
+                    return "NOT READY (ошибка ОС 21) — устройство не готово, переподключите флешку"
+                if code == 23:
+                    return "СБОЙ CRC (ошибка ОС 23) — порченые данные на шине, попробуйте другой порт"
+                if code == 1117:
+                    return "СБОЙ ВВОДА-ВЫВОДА (ошибка ОС 1117) — контроллер отверг операцию"
+                return ("команда отклонена на уровне драйвера Windows (код %d); "
+                        "sense пуст — вероятен Write Protect от MP-утилиты" % code)
+            return "sense пуст — команда отклонена до контроллера; вероятен Write Protect от MP-утилиты"
         sb = bytes.fromhex(e["sense"])
         if not sb:
             return ""
@@ -4746,8 +4774,8 @@ class ModernChipGenius:
 
         pframe = ttk.Frame(self.root, padding=(10, 2))
         pframe.pack(fill=tk.X)
-        self.progress_lbl = ttk.Label(pframe, text="", width=42, anchor="e")
-        self.progress_lbl.pack(side=tk.RIGHT, padx=5)
+        self.progress_lbl = ttk.Label(pframe, text="", anchor="w", wraplength=780)
+        self.progress_lbl.pack(side=tk.BOTTOM, fill=tk.X, padx=5)
         self.progress = ttk.Progressbar(pframe, orient="horizontal", mode="determinate")
         self.progress.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
