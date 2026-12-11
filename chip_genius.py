@@ -59,7 +59,7 @@ REMOTE_PATCH_URL = (
     "https://raw.githubusercontent.com/rustamkamyshev1711-crypto/"
     "ModernChipGenius_v6/main/patch.json"
 )
-APP_VERSION = "8.32"
+APP_VERSION = "8.33"
 MARKING_IMAGE_URL = "https://www.bestfree.ru/article/device/FlashRepair_11_small.png"
 MARKING_IMAGE_PATH = os.path.join(get_app_dir(), "markings", "flash_repair.png")
 PATCH_FORMAT = 1
@@ -111,12 +111,12 @@ CHIP_TOOLS_DB = {
     "SM3281": "SMI MPTool: Star_SM3281series_W1116 (MP 23.10.12.21, FW W1116V3) — "
               "подтверждено; альтернатива U0518 / V1227+",
     "SM3305": "SMI MPTool V2.5.62+",
-    "AU6989SN": "AlcorMP: 140806.MD_6989SNL → 15.09.15 → 16.11.01.MD → 17.10.30.MD → AlcorU2MP 20.09.16.MD",
-    "AU6989SNL": "AlcorMP 140806.MD_6989SNL (стартовая для серии 6989)",
+    "AU6989SN": "AlcorMP_AU698x_11.12.26.00 → ALCOR_MP_v14.11.18.00 → ALCOR_MP_v14.08.12.00 → ALCOR_MP_v14.01.24.00 (рабочая)",
+    "AU6989SNL": "AlcorMP_AU698x_11.12.26.00 (стартовая для серии 6989; далее v14.11.18.00 → v14.08.12.00 → v14.01.24.00)",
     "AU6998SN": "AlcorMP (серия 6989/6998, версия по чип-коду)",
     "AU6999SN": "AlcorU2MP 20.09.16.MD и новее",
     "AU9330": "AlcorMP (картридеры Alcor)",
-    "SC908SN": "AlcorMP: 140806.MD_6989SNL → 15.09.15 → 16.11.01.MD → 17.10.30.MD → AlcorU2MP 20.09.16.MD",
+    "SC908SN": "AlcorMP_AU698x_11.12.26.00 → ALCOR_MP_v14.11.18.00 → ALCOR_MP_v14.08.12.00 → ALCOR_MP_v14.01.24.00 (рабочая)",
     "CBM2090": "APTool / CBM209X UMPTool (серия 2090)",
     "CBM2091": "APTool / CBM209X UMPTool (серия 2090)",
     "CBM2092": "APTool / CBM209X UMPTool",
@@ -173,10 +173,10 @@ PID_TOOLS_DB = {
     "058F:6335": "AlcorMP (AU6989/AU6998)",
     "058F:6362": "Alcor Boot Mode: AlcorMP / вход Pad-Hole",
     "058F:6391": "AlcorMP 17.x+ (AU6999)",
-    "058F:1234": "Alcor AU6989SN: сборку AlcorMP подбирайте по чип-коду из отчёта "
-                 "(E512, E419...): в Setting подходящей сборки этот код числится, и она "
-                 "примет флешку на Start. Цепочка сборок: 140806.MD_6989SNL → 15.09.15 → "
-                 "16.11.01.MD → 17.10.30.MD → AlcorU2MP 20.09.16.MD",
+    "058F:1234": "Alcor AU6989SN: сборки из вашего набора (папка «64 Gb OltrоMax»): "
+                 "AlcorMP_AU698x_11.12.26.00 → v14.11.18.00 → v14.08.12.00 → v14.01.24.00 (рабочая). "
+                 "Чип-код из отчёта (E512, E419...) должен числиться в Setting сборки — "
+                 "иначе сборка не примет флешку на Start",
     "0951:1666": "Kingston DataTraveler 3.0: Phison MPALL v3.72.0B или ST-Tool",
     "0951:1600": "Kingston: MPALL / ST-Tool — смотрите тег контроллера в отчёте",
     "0781:5567": "SanDisk Cruzer Blade (SMI SM3257ENLT): SMI MPTool",
@@ -198,7 +198,7 @@ VID_TOOLS_DB = {
     "13FE": "Phison: MPALL / ST-Tool / UPTool — версию подбирайте по тегу контроллера",
     "0951": "Kingston: чаще Phison — MPALL / ST-Tool; иногда SMI — SM32xx MPTool",
     "090C": "SMI: MPTool (версия по чипу SM32xx)",
-    "058F": "Alcor: версии по чип-коду — для 6989SN начинайте с AlcorMP(140806.MD)_6989SNL",
+    "058F": "Alcor: версии по чип-коду — для 6989SN начинайте с AlcorMP_AU698x_11.12.26.00 (из вашего набора)",
     "1F75": "Innostor: MPTool (903/916/917/918)",
     "1E3D": "Chipsbank: APTool / CBM209X UMPTool",
     "1287": "Chipsbank (второй VID): APTool / CBM209X UMPTool",
