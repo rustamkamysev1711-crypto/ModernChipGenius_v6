@@ -47,7 +47,9 @@ REMOTE_PATCH_URL = (
     "https://raw.githubusercontent.com/rustamkamyshev1711-crypto/"
     "ModernChipGenius_v6/main/patch.json"
 )
-APP_VERSION = "8.23"
+APP_VERSION = "8.24"
+MARKING_IMAGE_URL = "https://www.bestfree.ru/article/device/FlashRepair_11_small.png"
+MARKING_IMAGE_PATH = os.path.join(get_app_dir(), "markings", "flash_repair.png")
 PATCH_FORMAT = 1
 
 
@@ -3934,6 +3936,31 @@ class ModernChipGenius:
 
     # ---------- Маркировка чипов ----------
 
+    def _get_marking_image(self, parent):
+        """Возвращает PhotoImage с картинкой-примером или None.
+
+        Порядок: кэш на диске -> скачивание. Любая ошибка даёт None:
+        диалог остаётся текстовым и не падает."""
+        # 1. Кэш: если файл уже скачан, читаем его
+        if os.path.isfile(MARKING_IMAGE_PATH):
+            try:
+                return tk.PhotoImage(file=MARKING_IMAGE_PATH)
+            except Exception:
+                pass  # файл битый — попробуем перекачать
+        # 2. Скачивание
+        try:
+            os.makedirs(os.path.dirname(MARKING_IMAGE_PATH), exist_ok=True)
+            req = urllib.request.Request(
+                MARKING_IMAGE_URL,
+                headers={"User-Agent": "Mozilla/5.0 (ModernChipGenius)"})
+            with urllib.request.urlopen(req, timeout=10) as r:
+                data = r.read()
+            with open(MARKING_IMAGE_PATH, "wb") as f:
+                f.write(data)
+            return tk.PhotoImage(data=data)
+        except Exception:
+            return None
+
     def show_marking_guide(self):
         sel = self.tree.selection()
         family = "Неизвестно"
@@ -3947,20 +3974,48 @@ class ModernChipGenius:
             except (ValueError, IndexError):
                 pass
         g = MARKING_GUIDE.get(family, MARKING_GUIDE["Неизвестно"])
-        if messagebox.askyesno(
-                f"Маркировка чипов — {family}",
-                "Вскройте корпус флешки (защёлки по бокам) и найдите два чипа:\n\n"
-                f"КОНТРОЛЛЕР:\n{g['controller']}\n\n"
-                f"ПАМЯТЬ (NAND):\n{g['nand']}\n\n"
-                f"ЧТО ДЕЛАТЬ:\n{g['action']}\n\n"
-                "ПРОВЕРКА ПО БАЗЕ:\n"
-                f"{BESTFREE_REPAIR_URL}\n"
-                "Карточки вида: FLASH VENDOR / MODEL / VID / PID /\n"
-                "CHIP VENDOR / CONTROLLER / MEMORY CHIP / MEMORY SIZE /\n"
-                "UTILS — в UTILS сразу готовая утилита прошивания.\n\n"
-                "Открыть базу в браузере?"):
+
+        # --- своё окно вместо messagebox (messagebox картинки не умеет) ---
+        win = tk.Toplevel(self.root)
+        win.title(f"Маркировка чипов — {family}")
+        win.resizable(False, False)
+        frame = ttk.Frame(win, padding=12)
+        frame.pack(fill=tk.BOTH, expand=True)
+
+        txt = ("Вскройте корпус флешки (защёлки по бокам) и найдите два чипа:\n\n"
+               f"КОНТРОЛЛЕР:\n{g['controller']}\n\n"
+               f"ПАМЯТЬ (NAND):\n{g['nand']}\n\n"
+               f"ЧТО ДЕЛАТЬ:\n{g['action']}\n\n"
+               "ПРОВЕРКА ПО БАЗЕ:\n"
+               f"{BESTFREE_REPAIR_URL}\n"
+               "Карточки вида: FLASH VENDOR / MODEL / VID / PID /\n"
+               "CHIP VENDOR / CONTROLLER / MEMORY CHIP / MEMORY SIZE /\n"
+               "UTILS — в UTILS сразу готовая утилита прошивания.")
+        lbl = tk.Label(frame, text=txt, justify=tk.LEFT, wraplength=460)
+        lbl.pack(anchor="w")
+
+        img = self._get_marking_image(win)
+        if img is not None:
+            lbl.configure(text=txt + "\n\nПример: что где на плате флешки:")
+            pic = tk.Label(frame, image=img)
+            pic.image = img  # держим ссылку, иначе Tk соберёт картинку
+            pic.pack(pady=(6, 2))
+        else:
+            lbl.configure(text=txt + "\n\n(Картинка-пример сейчас недоступна: "
+                                      "нет сети или файл не скачался. "
+                                      "Текст выше — полная инструкция.)")
+
+        btns = ttk.Frame(frame)
+        btns.pack(fill=tk.X, pady=(10, 0))
+
+        def _open_db():
             webbrowser.open(BESTFREE_REPAIR_URL)
             self.journal_write(f"Открыта база bestfree.ru: {BESTFREE_REPAIR_URL}")
+
+        ttk.Button(btns, text="Открыть базу в браузере",
+                   command=_open_db).pack(side=tk.LEFT)
+        ttk.Button(btns, text="Закрыть",
+                   command=win.destroy).pack(side=tk.RIGHT)
 
     # ---------- Ссылка на прошивку ----------
 
