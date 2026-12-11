@@ -27,6 +27,18 @@ except Exception:
     pass
 
 
+def disk_gb_label(disk):
+    """Человеческая подпись объёма: контроллер не всегда сообщает Size
+    (носитель не предъявлен — как у флешки с слетевшей прошивкой)."""
+    try:
+        gb = float((disk or {}).get("gb") or 0)
+    except Exception:
+        gb = 0.0
+    if gb <= 0:
+        return "объём не сообщён"
+    return f"{gb:.2f} GB"
+
+
 def get_app_dir():
     if getattr(sys, "frozen", False):
         return os.path.dirname(sys.executable)
@@ -47,7 +59,7 @@ REMOTE_PATCH_URL = (
     "https://raw.githubusercontent.com/rustamkamyshev1711-crypto/"
     "ModernChipGenius_v6/main/patch.json"
 )
-APP_VERSION = "8.31"
+APP_VERSION = "8.32"
 MARKING_IMAGE_URL = "https://www.bestfree.ru/article/device/FlashRepair_11_small.png"
 MARKING_IMAGE_PATH = os.path.join(get_app_dir(), "markings", "flash_repair.png")
 PATCH_FORMAT = 1
@@ -1353,8 +1365,13 @@ def get_usb_info(vid, pid, did=None, log_cb=None):
                             ret_n = wintypes.DWORD(0)
                             if kernel32.DeviceIoControl(
                                     hub, 0x00220448, conn, 512, conn, 512,
-                                    ctypes.byref(ret_n), None) and ret_n.value > 23:
-                                sp = conn.raw[23]
+                                    ctypes.byref(ret_n), None) and ret_n.value > 28:
+                                # Скорость — байт 23 структуры
+                                # USB_NODE_CONNECTION_INFORMATION_EX
+                                # (4 б. ConnectionIndex + 18 б. дескриптора
+                                # + 1 б. конфигурации). Значения: 0=Full,
+                                # 1=Low, 2=High, 3=SuperSpeed.
+                                sp = conn.raw[23] if ret_n.value > 23 else None
                                 sp_name = {
                                     0: "Full-Speed (12 Мбит/с)",
                                     1: "Low-Speed (1.5 Мбит/с)",
@@ -1450,6 +1467,18 @@ VENDOR_CDB_POOL = [
     ("Alcor #7", [0x06, 0x05, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0,)),
     ("Alcor #8", [0x9A, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (16, 0x0E, 0x10)),
     ("Alcor #9", [0x9A, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (16, 0x0E, 0x10)),
+    # MP-пробы: подкоманды 0x9A, отдающие регистры/состояние (только чтение).
+    # Формат как у #8/#9 — CDB 9 байт, ответ 512 байт, скоринг смотрит
+    # смещения 16/0x0E/0x10. Контроллер без MP-режима отвечает конфиг-таблицей,
+    # но одна из проб может отдать и состояние памяти.
+    ("Alcor MP-проба #1", [0x9A, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (16, 0x0E, 0x10)),
+    ("Alcor MP-проба #2", [0x9A, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (16, 0x0E, 0x10)),
+    ("Alcor MP-проба #3", [0x9A, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (16, 0x0E, 0x10)),
+    ("Alcor MP-проба #4", [0x9A, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (16, 0x0E, 0x10)),
+    ("Alcor MP-проба #5", [0x9A, 0x0B, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (16, 0x0E, 0x10)),
+    ("Alcor MP-проба #6", [0x9A, 0x0E, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (16, 0x0E, 0x10)),
+    ("Alcor MP-проба #7", [0x9A, 0x0F, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (16, 0x0E, 0x10)),
+    ("Alcor MP-проба #8", [0x9A, 0x1A, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (16, 0x0E, 0x10)),
     ("Chipsbank #1", [0xCB, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00], (0,)),
     ("Innostor EC-Info", [0xEC, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0,)),
     ("Innostor #2", [0x9A, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0,)),
@@ -1567,14 +1596,18 @@ def probe_full_sweep(handle, nand_db, cancel_event=None, progress_cb=None, log_c
     опкоды известных семейств с подкомандами 0x00/0x20. Каждый запрос
     безвреден — неподдерживаемый опкод контроллер отклоняет.
     Останавливается досрочно, если найдены и контроллер, и Flash ID."""
-    subs = (0x00, 0x20)
-    total_cmds = len(FULL_SWEEP_OPCODES) * len(subs)
+    subs_default = (0x00, 0x20)
+    # Для Alcor-семейства перебираем и малые подкоманды — там живут
+    # регистры состояния и ответы MP-режима.
+    subs_alcor = (0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x20)
+    total_cmds = sum(len(subs_alcor) if op in (0x06, 0x9A) else len(subs_default)
+                     for op in FULL_SWEEP_OPCODES)
     done = 0
     best = {"score": 0, "chip": None, "flash": None, "raw": None, "src": None}
     for op in FULL_SWEEP_OPCODES:
         if cancel_event is not None and cancel_event.is_set():
             break
-        for sub in subs:
+        for sub in (subs_alcor if op in (0x06, 0x9A) else subs_default):
             done += 1
             if progress_cb:
                 progress_cb(done * 100 / total_cmds,
@@ -3469,7 +3502,7 @@ class ModernChipGenius:
             return
         if not messagebox.askyesno(
                 "Полный тест поверхности",
-                f"Диск: {disk['model']} ({disk['gb']} GB)\n\n"
+                f"Диск: {disk['model']} ({disk_gb_label(disk)})\n\n"
                 "Тест только читает диск — данные НЕ трогаются.\n"
                 "Считает сбойные секторы, процент живой памяти и зоны сбоев.\n\n"
                 "Запустить? (на медленной флешке может идти часами; «Стоп всех процессов» прерывает)"):
@@ -3522,7 +3555,7 @@ class ModernChipGenius:
             return
         if not messagebox.askyesno(
                 "Проверка здоровья памяти",
-                f"Диск: {disk['model']} ({disk['gb']} GB)\n\n"
+                f"Диск: {disk['model']} ({disk_gb_label(disk)})\n\n"
                 "Быстрый тест: 16 точек по 2 МБ по всему объёму.\n"
                 "Только чтение — данные НЕ трогаются.\n"
                 "Займёт 1–3 минуты (полный тест поверхности — часы).\n\n"
@@ -3605,7 +3638,7 @@ class ModernChipGenius:
             return
         if not messagebox.askyesno(
                 "Тест скорости записи",
-                f"Диск: {disk['model']} ({disk['gb']} GB)\n\n"
+                f"Диск: {disk['model']} ({disk_gb_label(disk)})\n\n"
                 "ВНИМАНИЕ: тест ПЕРЕЗАПИСЫВАЕТ 128 МБ нулями\n"
                 "(64 МБ в начале и 64 МБ в середине диска).\n"
                 "Файлы в этих местах будут уничтожены.\n\n"
@@ -3706,7 +3739,7 @@ class ModernChipGenius:
             return
         if not messagebox.askyesno(
                 "Восстановление тома",
-                f"Диск: {disk['model']} ({disk['gb']} GB)\n\n"
+                f"Диск: {disk['model']} ({disk_gb_label(disk)})\n\n"
                 "ВНИМАНИЕ: diskpart очистит таблицу разделов.\n"
                 "Если на флешке нужны данные — сначала «Спасение файлов»!\n\n"
                 "После очистки будет создан раздел и быстрое форматирование exFAT.\n\n"
@@ -4274,7 +4307,7 @@ class ModernChipGenius:
             return
         if not messagebox.askyesno(
                 "Низкоуровневое форматирование",
-                f"Диск: {disk['model']} ({disk['gb']} GB)\n\n"
+                f"Диск: {disk['model']} ({disk_gb_label(disk)})\n\n"
                 "ВСЕ ДАННЫЕ БУДУТ УНИЧТОЖЕНЫ БЕЗВОЗВРАТНО.\n"
                 "Если данные нужны — сначала «Спасение файлов»!\n\n"
                 "Процедура: FORMAT UNIT + запись нулей по всему объёму.\n"
@@ -4695,16 +4728,20 @@ class ModernChipGenius:
             lines.append("Declared Power     : — (хабы SetupAPI недоступны)"
                          if not ui.get("port") else
                          "Declared Power     : — (устройство нашлось, ток не сообщён)")
-
-        if ui.get("port") or ui.get("speed"):
-            bcd = ui.get("bcd_usb")
-            proto = (f"USB {(bcd >> 8) & 0xFF}.{bcd & 0xFF:02X}"
-                     if bcd else "USB 2.00")
-            cur_sp = (ui.get("speed") or "").split(" (")[0].replace("-", " ")
-            lines.append(f"Protocol Version : {proto}")
-            lines.append(f"Current Speed    : {cur_sp or '—'}")
-            lines.append(f"Max Current      : {cur}mA" if cur
-                         else "Max Current      : —")
+        # Блок в стиле оригинального ChipGenius
+        bcd = ui.get("bcd_usb")
+        if bcd:
+            lines.append(f"Protocol Version : USB {bcd >> 8}.{(bcd & 0xFF):02d}")
+        if speed:
+            short_speed = {
+                "High-Speed (480 Мбит/с)": "High Speed",
+                "Full-Speed (12 Мбит/с)": "Full Speed",
+                "Low-Speed (1.5 Мбит/с)": "Low Speed",
+                "SuperSpeed (5 Гбит/с)": "SuperSpeed",
+                "SuperSpeed+ (10 Гбит/с)": "SuperSpeed+"}.get(speed, speed)
+            lines.append(f"Current Speed    : {short_speed}")
+        if cur:
+            lines.append(f"Max Current      : {cur}mA")
 
         for v in d.get("volumes") or []:
             lines.append(f"Том                : {v['drive']} {v['fs']}, "
@@ -4712,12 +4749,21 @@ class ModernChipGenius:
 
         vd = d.get("vol_diag") or {}
         if vd:
-            lines.append(f"Состояние тома     : {vd.get('mbr', '—')}")
+            mbr_txt = vd.get("mbr", "—")
+            if mbr_txt == "сектор 0 не читается":
+                mbr_txt = ("не читается — контроллер не предъявляет носитель "
+                           "(нужен MP-режим)")
+            lines.append(f"Состояние тома     : {mbr_txt}")
             if vd.get("verdict"):
                 lines.append(f"Диагноз тома       : {vd['verdict']}")
 
         if disk:
-            lines += [f"Диск               : {disk['model']} ({disk['gb']} GB, разделов: {disk['parts']})",
+            gb_txt = disk_gb_label(disk)
+            if disk.get("parts"):
+                disk_extra = f", разделов: {disk['parts']}"
+            else:
+                disk_extra = ", разделов нет — носитель не предъявлен (нужен MP-режим)"
+            lines += [f"Диск               : {disk['model']} ({gb_txt}{disk_extra})",
                       f"Device Revision    : {disk['fw']}"]
         lines.append("-" * 76)
 
