@@ -47,7 +47,7 @@ REMOTE_PATCH_URL = (
     "https://raw.githubusercontent.com/rustamkamyshev1711-crypto/"
     "ModernChipGenius_v6/main/patch.json"
 )
-APP_VERSION = "8.22"
+APP_VERSION = "8.23"
 PATCH_FORMAT = 1
 
 
@@ -2853,6 +2853,8 @@ def export_handoff_data(app):
         "admin": is_admin(),
         "time": time.strftime("%Y-%m-%d %H:%M:%S"),
         "frozen": bool(getattr(sys, "frozen", False)),
+        "python": sys.version.split()[0],
+        "os": f"{os.name}/{sys.platform}",
         "devices_count": len(app.devices),
         "report": report_all,
         "journal_tail": journal,
@@ -2871,8 +2873,15 @@ def apply_patch_file(app, path):
     try:
         with open(path, "r", encoding="utf-8") as f:
             patch = json.load(f)
+        with open(path, "rb") as f:
+            file_sha = hashlib.sha256(f.read()).hexdigest()
     except Exception as e:
         return [f"файл не читается: {e}"]
+    report.append(f"SHA-256 файла обновления: {file_sha}")
+    _want = (patch.get("sha256") or "").strip().lower()
+    if _want and _want != file_sha:
+        return [f"SHA-256 не совпал: ожидалось {_want}, фактически {file_sha} — "
+                "файл повреждён или подменён, применение отменено"]
     if patch.get("kind") != "modern_chipgenius_patch":
         return ["это не файл обновления Modern ChipGenius (нет kind=modern_chipgenius_patch)"]
     if patch.get("format", 0) > PATCH_FORMAT:
@@ -4869,6 +4878,8 @@ class ModernChipGenius:
             try:
                 text = fetch_url_text(REMOTE_PATCH_URL)
                 patch = json.loads(text)
+                self.journal_write("Автообновление: SHA-256 патча "
+                                   + hashlib.sha256(text.encode("utf-8")).hexdigest())
                 if patch.get("kind") == "modern_chipgenius_patch":
                     ppath = os.path.join(get_app_dir(), "patch_auto.json")
                     with open(ppath, "w", encoding="utf-8") as f:
