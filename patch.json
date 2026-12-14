@@ -2,7 +2,7 @@
   "kind": "modern_chipgenius_patch",
   "format": 1,
   "version": "8.51",
-  "description": "Объединённый патч v8.51: UT165 (1307:0165), SMI SM3259AB (090C:1000), Phison PS2251-67/68 (13FE:4100/4200), Alcor AU6984 (058F:6387). Записи chip_info + learned (ручные, самообучение не перезаписывает) + база Flash ID",
+  "description": "Полный патч v8.51: UT165 (1307:0165), XIAKE SM3259AB (090C:1000), Phison PS2251-67/68 (13FE:4100/4200), Alcor AU6984 (058F:6387). Записи chip_info + learned (ручные, самообучение не перезаписывает) + база Flash ID",
   "db": {
     "chip_info": {
       "1307:0165": {
@@ -65,6 +65,14 @@
         "fw": "PMAP",
         "flash_id": "98DE989272D7",
         "flash_line": "98 DE 98 92 72 D7 - KIOXIA (Toshiba) TC58NVG6T2JT00 - Single Channel [TLC] -> Total Capacity = 32GB (подтверждено ChipGenius 4.21.0701; у этой платы серийник не читается, привязка по VID:PID)"
+      },
+      "090C:1000": {
+        "vidpid": "090C:1000",
+        "controller_vendor": "Silicon Motion (SMI)",
+        "controller_part": "SM3259AB [BB07]",
+        "fw": "ISP 171120-DG1",
+        "flash_id": "454C98A37651",
+        "flash_line": "45 4C 98 A3 - SanDisk - 1CE/Single Channel [TLC] -> Total Capacity = 16GB (подтверждено ChipGenius 4.21.0701 для этой платы)"
       },
       "F9GGPZ2X": {
         "vidpid": "058F:6387",
