@@ -1,5 +1,153 @@
 {
   "kind": "modern_chipgenius_patch",
   "format": 1,
-  "patches": []
+  "version": "8.51",
+  "description": "Объединённый патч v8.51: UT165 (1307:0165), SMI SM3259AB (090C:1000), Phison PS2251-67/68 (13FE:4100/4200), Alcor AU6984 (058F:6387). Записи chip_info + learned (ручные, самообучение не перезаписывает) + база Flash ID",
+  "db": {
+    "chip_info": {
+      "1307:0165": {
+        "controller_vendor": "USBest/OTi",
+        "controller_part": "UT165 A0A",
+        "fw": "AM0678",
+        "flash_id": "89D5943E74",
+        "flash_line": "89 D5 94 3E 74 - Intel 29F16G08AAMC1 - 1CE/Single Channel [MLC-4K] -> Total Capacity = 2GB (подтверждено ChipGenius 4.00.0807 + FDE 9.4.0.645)"
+      },
+      "090C:1000": {
+        "controller_vendor": "Silicon Motion (SMI)",
+        "controller_part": "SM3259AB [BB07]",
+        "fw": "ISP 171120-DG1",
+        "flash_id": "454C98A37651",
+        "flash_line": "45 4C 98 A3 - SanDisk - 1CE/Single Channel [TLC] -> Total Capacity = 16GB (подтверждено ChipGenius 4.21.0701 для этой платы)"
+      },
+      "13FE:4100": {
+        "controller_vendor": "Phison Electronics",
+        "controller_part": "PS2251-67 (PS2267) [PMAP]",
+        "fw": "PMAP",
+        "flash_id": "98DE989272D7",
+        "flash_line": "98 DE 98 92 72 D7 - KIOXIA (Toshiba) TC58NVG6T2JT00 - Single Channel [TLC] -> Total Capacity = 32GB (подтверждено ChipGenius 4.21.0701; у этой платы серийник не читается, привязка по VID:PID)"
+      },
+      "13FE:4200": {
+        "controller_vendor": "Phison Electronics",
+        "controller_part": "PS2251-68 (PS2268) [PMAP]",
+        "fw": "PMAP",
+        "flash_id": "98DE989272D7",
+        "flash_line": "98 DE 98 92 72 D7 - KIOXIA (Toshiba) TC58NVG6T2JT00 - Single Channel [TLC] -> Total Capacity = 32GB (подтверждено ChipGenius 4.21.0701)"
+      },
+      "058F:6387": {
+        "controller_vendor": "Alcor Micro",
+        "controller_part": "AU6984 [BB07]",
+        "fw": "290C",
+        "flash_id": "ECD755B678EC",
+        "flash_line": "EC D7 55 B6 78 EC - Samsung - 2CE/Single Channel [MLC] -> Total Capacity = 8GB (подтверждено ChipGenius 4.21.0701 для этой платы)"
+      }
+    },
+    "learned": {
+      "000000000014AB": {
+        "vidpid": "1307:0165",
+        "controller_vendor": "USBest/OTi",
+        "controller_part": "UT165 A0A",
+        "fw": "AM0678",
+        "flash_id": "89D5943E74",
+        "flash_line": "89 D5 94 3E 74 - Intel 29F16G08AAMC1 - 1CE/Single Channel [MLC-4K] -> Total Capacity = 2GB (подтверждено ChipGenius 4.00.0807 + FDE 9.4.0.645)"
+      },
+      "07083C823820BD11": {
+        "vidpid": "13FE:4200",
+        "controller_vendor": "Phison Electronics",
+        "controller_part": "PS2251-68 (PS2268)",
+        "fw": "PMAP",
+        "flash_id": "98DE989272D7",
+        "flash_line": "98 DE 98 92 72 D7 - KIOXIA (Toshiba) TC58NVG6T2JT00 - Single Channel [TLC] -> Total Capacity = 32GB (подтверждено ChipGenius 4.21.0701 для этой платы)"
+      },
+      "13FE:4100": {
+        "vidpid": "13FE:4100",
+        "controller_vendor": "Phison Electronics",
+        "controller_part": "PS2251-67 (PS2267)",
+        "fw": "PMAP",
+        "flash_id": "98DE989272D7",
+        "flash_line": "98 DE 98 92 72 D7 - KIOXIA (Toshiba) TC58NVG6T2JT00 - Single Channel [TLC] -> Total Capacity = 32GB (подтверждено ChipGenius 4.21.0701; у этой платы серийник не читается, привязка по VID:PID)"
+      },
+      "F9GGPZ2X": {
+        "vidpid": "058F:6387",
+        "controller_vendor": "Alcor Micro",
+        "controller_part": "AU6984 [BB07]",
+        "fw": "290C",
+        "flash_id": "ECD755B678EC",
+        "flash_line": "EC D7 55 B6 78 EC - Samsung - 2CE/Single Channel [MLC] -> Total Capacity = 8GB (подтверждено ChipGenius 4.21.0701 для этой платы)"
+      }
+    }
+  },
+  "flash_ids": {
+    "89D5943E": {
+      "maker": "Intel",
+      "part": "29F16G08AAMC1",
+      "cell": "MLC",
+      "layout": "1CE/Single Channel",
+      "capacity": "2GB",
+      "die_gb": 2,
+      "ce_count": 1
+    },
+    "89D5943E74": {
+      "maker": "Intel",
+      "part": "29F16G08AAMC1",
+      "cell": "MLC",
+      "layout": "1CE/Single Channel",
+      "capacity": "2GB",
+      "die_gb": 2,
+      "ce_count": 1
+    },
+    "454C98A3": {
+      "maker": "SanDisk",
+      "part": "SDTNSIAMA-016G",
+      "cell": "TLC",
+      "layout": "1CE/Single Channel",
+      "capacity": "16GB",
+      "die_gb": 16,
+      "ce_count": 1
+    },
+    "454C98A37651": {
+      "maker": "SanDisk",
+      "part": "SDTNSIAMA-016G",
+      "cell": "TLC",
+      "layout": "1CE/Single Channel",
+      "capacity": "16GB",
+      "die_gb": 16,
+      "ce_count": 1
+    },
+    "98DE": {
+      "maker": "KIOXIA (Toshiba)",
+      "part": "TC58NVG6T2JT00 / TF16G62JT00",
+      "cell": "TLC",
+      "layout": "Single Channel",
+      "capacity": "32GB",
+      "die_gb": 32,
+      "ce_count": 1
+    },
+    "98DE989272D7": {
+      "maker": "KIOXIA (Toshiba)",
+      "part": "TC58NVG6T2JTA00",
+      "cell": "TLC",
+      "layout": "Single Channel",
+      "capacity": "32GB",
+      "die_gb": 32,
+      "ce_count": 1
+    },
+    "ECD755B6": {
+      "maker": "Samsung",
+      "part": "K9GAG08U0M (совм. класс)",
+      "cell": "MLC",
+      "layout": "2CE/Single Channel",
+      "capacity": "8GB",
+      "die_gb": 4,
+      "ce_count": 2
+    },
+    "ECD755B678EC": {
+      "maker": "Samsung",
+      "part": "K9GAG08U0M (совм. класс)",
+      "cell": "MLC",
+      "layout": "2CE/Single Channel",
+      "capacity": "8GB",
+      "die_gb": 4,
+      "ce_count": 2
+    }
+  }
 }
