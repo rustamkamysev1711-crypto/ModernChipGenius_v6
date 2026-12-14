@@ -59,7 +59,7 @@ REMOTE_PATCH_URL = (
     "https://raw.githubusercontent.com/rustamkamyshev1711-crypto/"
     "ModernChipGenius_v6/main/patch.json"
 )
-APP_VERSION = "8.45"
+APP_VERSION = "8.51"
 MARKING_IMAGE_URL = "https://www.bestfree.ru/article/device/FlashRepair_11_small.png"
 MARKING_IMAGE_PATH = os.path.join(get_app_dir(), "markings", "flash_repair.png")
 PATCH_FORMAT = 1
@@ -71,6 +71,17 @@ def log_file(msg):
             f.write(time.strftime("[%Y-%m-%d %H:%M:%S] ") + msg + "\n")
     except Exception:
         pass
+
+
+def _parse_capacity_gb(text):
+    """'32GB', '1.88 GB', '32GB (расчёт: кристалл × 1 CE)' -> float GB или None."""
+    m = re.search(r"(\d+(?:[.,]\d+)?)\s*(ГБ|Гб|GB|Gb|gb)", str(text or ""), re.I)
+    if not m:
+        return None
+    try:
+        return float(m.group(1).replace(",", "."))
+    except ValueError:
+        return None
 
 
 # ---------- Рекомендации утилит прошивания ----------
@@ -459,9 +470,11 @@ CHIP_INFO_DB = {
         "controller_vendor": "Alcor Micro",
         "controller_part": "SC908SN/AU6989SN [E512]",
         "fw": "FF00",
-        "flash_id": "8984643C",
-        "flash_line": "8984643C - Intel PF29F64B08NCFM - 4CE/Single Channel "
-                      "[MLC] -> Total Capacity = 64GB (AlcorMP: Cap 65536.0M)",
+        "flash_id": "8984643CA50C",
+        "flash_line": "89 84 64 3C A5 0C - Intel PF29F16B08LxMFx (L85C) - "
+                      "1CE/Single Channel [MLC] -> Total Capacity = 16GB "
+                      "(реальный объём платы 15.07 GB; 64GB-варианты L85 отличаются "
+                      "пятым байтом A9)",
     },
     "058F:6387": {"controller_vendor": "Alcor Micro",
                   "controller_part": "AU6989SN / AU6998SN (сборные флешки)", "fw": "Alcor"},
@@ -496,7 +509,11 @@ CHIP_INFO_DB = {
     "090C:2000": {"controller_vendor": "Silicon Motion (SMI)",
                   "controller_part": "SM3281 (подтверждено MPTool: FW W1116V3; на этом VID:PID "
                                      "встречаются и другие SM32xx — точный чип по Flash ID "
-                                     "из «Полного опроса»)", "fw": "W1116V3"},
+                                     "из «Полного опроса»)", "fw": "W1116V3",
+                  "flash_id": "2CD31C32C600",
+                  "flash_line": "2C D3 1C 32 C6 00 - Micron MT29F4T08GBCAG - "
+                                "1CE/Single Channel [QLC-16K] -> Total Capacity = 128GB "
+                                "(подтверждено MPTool/Dyna для этой платы)"},
     "090C:3000": {"controller_vendor": "Silicon Motion (SMI)",
                   "controller_part": "SM3255AA / SM3257ENLT [ISP/Boot Mode]", "fw": "Boot"},
     "346D:5678": {
@@ -565,12 +582,13 @@ CHIP_INFO_DB = {
 
 FLASH_ID_DB = {
     "8984643C": {
-        "maker": "Intel", "part": "PF29F32B08MCMFS / PF29F64B08NCFM1/2/3",
+        "maker": "Intel", "part": "PF29FxxG08xCMFx (L85A) / xx29F16B08LxMFx (L85C)",
         "cell": "MLC",
         "layout": "Single Channel (AlcorMP: ID 89,89,64,3C,A5,00)",
-        "capacity": "48GB при 3 CE / 64GB при 4 CE (подтверждено AlcorMP)",
+        "capacity": "16GB (L85A/L85C; варианты на 64GB отличаются пятым байтом A9 — "
+                    "SMI support list и база IS917 дают по геометрии ~16GB)",
         "die_gb": 16,
-        "ce_count": 4,
+        "ce_count": 1,
     },
     "AD5E2822": {
         "maker": "XMC (YMTC)", "part": "H25QFT8A1A", "cell": "TLC",
@@ -580,6 +598,13 @@ FLASH_ID_DB = {
         "maker": "Intel", "part": "", "cell": "MLC",
         "layout": "Single Channel, die 4096 Мбит (виден в MPALL как D7 94 3E 84)",
         "capacity": "7.45GB (подтверждено MPALL на PS2251-37)", "die_gbit": 4096, "ce_count": 1,
+    },
+    "2CD31C32C600": {
+        "maker": "Micron", "part": "MT29F4T08GBCAG (N28A QLC, 96L, 1024 Гбит/CE)",
+        "cell": "QLC (N28A)",
+        "layout": "1CE/Single Channel [QLC-16K]",
+        "capacity": "128GB (131040 MB, подтверждено MPTool/Dyna слот 04)",
+        "die_gb": 128, "ce_count": 1,
     },
     "2CD31C32": {
         "maker": "Micron", "part": "MT29F4T088BCAG-ESA (1CE, DDR, 1w4p/Bin0)",
@@ -591,6 +616,727 @@ FLASH_ID_DB = {
         "ce_count": 1,
     },
 }
+
+# ---------- База Flash ID из support list SMI (вшита в программу) ----------
+# Список поддержки MP-утилит SMI: part number, Flash ID, описание (поколение
+# памяти). Разбирается при старте и доливается в FLASH_ID_DB; ручные записи и
+# записи из патчей всегда приоритетнее.
+
+SMI_FLASH_SUPPORT_LIST = r"""
+FP29F01P2ALCQL1(Q5171A)                89092832C200          Intel 192L N4PA
+PF29F01T2ALCQK2                               89092932C200          Intel 192L N4PA
+PF29F01T2ALCQK4                               89092A32C200          Intel 192L N4PA
+MT29F1T08GBLDH(N58R)                    2CD30C42EE30          Micron N58R
+MT29F1T08GBLDH(N58R)                    2CD30C42EE31          Micron N58R
+MT29F1T08GBLDH(N58R)                    2CD30C42EE3C         Micron N58R
+MT29F8T08GULDHD5(N58R)               2CE38D42EE30          Micron N58R
+MT29F8T08GULDH(N58R)                    2CE38D42EE31          Micron N58R
+MT29F8T08GULDH(N58R)                    2CE38D42EE3C          Micron N58R
+MT29F16T08GWLDHD8(N58R)             2CF38E42EE30           Micron N58R
+MT29F16T08GWLDH(N58R)                 2CF38E42EE31           Micron N58R
+MT29F16T08GWLDH(N58R)                 2CF38E42EE3C          Micron N58R
+MT29F1T08GBLCEJ4(N48R)*2B             2CE38D32EA30          Micron N48R
+MT29F16T08GWLCE                             2CF38E32EA30          Micron N48R
+MT29F2T08GBLBH                               2CE31C42E830          Micron N69R
+MT29F16T08GULBH                             2CF39D42E830          Micron N69R
+MT29F32T08GWLBH                            2C039E42E830           Micron N69R
+MT29F128G08CBCEB(L05B)                  2C844432AA04          Micron L05B
+K9AFGD8J0M                                       EC5E983FCBEC          Samsung SSV5
+K9AHGD8J0B                                        EC5E98AFCDEC         Samsung SSV5
+K9OMGY8J5B                                       EC5ED9BF88CC         Samsung SSV5_CER
+K9OKGY8S7C                                       EC1A881F70C8          Samsung SSV2_TLC
+K9DMGB8S7C                                      EC1CC91F74C8          Samsung SSV2_TLC
+K9PKGY8S7A(V2_MLC)                         EC1A94F364C8          Samsung SSV2_MLC
+K9OUGY8J5M                                       EC5FD93F88CB          Samsung CER(SSV4_TLC)
+K9XVGY8J5M(V4Q)                               EC51DD1F88CB         Samsung SSV4(QLC)
+K9XVGB8J1M(V4Q)                              EC52DE1F8CCB         Samsung SSV4(CER_QLC)
+K9DUGB8H1A                                      EC119B3F8ECB          Samsung CER(SSV4_TLC)
+K9DUGB8SJM                                       EC119B2F8EC9          Samsung CER(SSV3_TLC)
+K9OMGY8S7M                                     EC1C982F84C9          Samsung SSV3_TLC
+K9DUGB8S7M                                      EC1ED92F88C9          Samsung SSV3_TLC
+K9UUGY8S7M                                      EC1ED55368C9          Samsung SSV3_MLC
+K9DVGB8J1M                                       EC529B3F8ECB          Samsung CER(SSV4_TLC)
+K9AFGD8H0A                                       EC1ED93F88CB          Samsung CER(SSV4_TLC)
+K9DUGY8H5A                                       EC1F9A3F8CCB          Samsung CER(SSV4_TLC)
+K9OUGY8J5M_2Die                              EC1FD93F88CB          Samsung CER(SSV4_TLC)
+K9OUGB8J1M                                       EC519A3F8CCB         Samsung CER(SSV4_TLC)
+K9PMGY8J7M                                       EC5C94D364CB         Samsung SSV4_MLC(CERCE3)
+K9GFGD8H0A                                       EC1C94D364CB         Samsung SSV4_MLC(CERCE3)
+K9PMGY8J5A                                        EC5ED5D368CB        Samsung SSV4_MLC(CERCE3)
+K9UUGB8J1A                                        EC5197D36ECB        Samsung SSV4_MLC(CERCE3)
+K9UUGB8J1A                                        EC1197D36ECB        Samsung SSV4_MLC(CERCE3)
+K9UUGYBJ5A                                        EC5F96D36CCB        Samsung SSV4_MLC(CERCE3)
+K9PMGB8J1A                                        EC1F96D36CCB         Samsung SSV4_MLC
+KLUGGAR1FA                                       EC1FD9BF88CC         Samsung SSV5
+K9OUGA8J1A                                        EC519ABF8CCC         Samsung CER(SSV5)
+K9DUGB8J1B                                        EC519BBF8ECC          Samsung CER(SSV5)
+K9AFGD8J0B                                        EC5C98BF84CC         Samsung SSV5
+K9AFGD8J0B                                        EC5C98BF84C0          Samsung SSV5
+K9OMGB8J1B                                       EC5F9ABF8CCC         Samsung CER(SSV5)
+K9DVGB8J1A                                        EC529BBF8ECC          Samsung CER(SSV5)
+K9XVGY8J5A(V5Q)                               EC52DE6B8CCC         Samsung SSV5(CER_QLC)
+K9OUGY8J6D                                       EC51E91F8CCF          Samsung SSV8
+K9OVGD8J2B                                        EC51E93F8CCF          Samsung SSV8(CER)
+K9OUGY8J8F                                        EC51EA3F8ECF          Samsung SSV8
+K9DYGY8J5B(V8T)                                EC52EA3F8ECF          Samsung SSV8(CER_TLC)
+K9OUGY8J8D                                       EC53EB3F81CF          Samsung SSV8
+K9OUGY8J8H                                       EC5EA83F88CF          Samsung SSV8
+K9OUGY8J8F                                        EC5FA83F88CF          Samsung SSV8
+K9AKGD8J0B                                        EC5FA83F88DF          Samsung SSV8P
+K9AKGD8J0B                                        EC5FA83F88EF           Samsung SSV8
+K9OUGY8J8H                                       EC5FE93F8CCF          Samsung SSV8(CER)
+K9AKGD8J0D                                        EC5FA89F88C3          Samsung SSV9T
+H25BFT8A1BLR                                    AD7E285302B2          Hynix 128L 3Dv6
+H25JGT4D1C8R                                    AD892A5300B0         Hynix 128L 3Dv6
+H25BFT8A1B                                        AD5E295302B0          Hynix 128L 3Dv6
+H25JGT8A1MDA-BCH                          AD89285300B2          Hynix 128L 3Dv6
+H25T2TB88E                                         AD7E295302B0          Hynix 128L 3Dv6
+H25BFT8A1B8R                                    AD7E285302B0          Hynix 128L 3Dv6
+H25BFT8A1B                                        AD5E285302B0          Hynix 128L 3Dv6
+H25JGT8A1M8R                                   AD89285300B0          Hynix 128L 3Dv6
+H25JGT8B3M8R                                   AD89295300B0          Hynix 128L 3Dv6
+H25BFT4D1C8R                                    AD7E2A5302B0         Hynix 128L 3Dv6
+H25T3TM88C                                       AD89295300B2          Hynix 128L 3Dv6
+PF29F02T2AMCQK1(N38A)                  89E3AD32C600         Intel 144L(N38)
+PF29F04T2ANCQK1(N38A)                   89F3AE32C600          Intel 144L(N38)
+MT29F256G08EBLCE                            2CA37832E510          Micron 128L(B36R)
+MT29F512G08EBLDE(B37R)                  2CC37832EA10          Micron 128L(B37R)
+MT29F2T08EMLDE                               2CD3F932EA10          Micron 128L(B37R)
+MT29F2T08EMLDE                               2CE3FA32EA10          Micron 128L(B37R)
+K9AHGD8J0B*2B                                  EC5FD9AF88CD        Samsung 136L 3Dv6(SSV6_CER)
+K9AHGD8H0B                                      EC1E98AF84CD         Samsung 136L 3Dv6(SSV6)
+K9AHGD8J0B                                        EC5E98AF84CD         Samsung 136L 3Dv6(SSV6)
+K9AFGD8J0C                                        EC1C98AF84CD         Samsung 136L 3Dv6(SSV6)
+K9AFGD8J0C                                        EC5C98AF84CD         Samsung 136L 3Dv6(SSV6)
+JS29F01T2ALCQJ1(N38B)                     89D3AC32C204         Intel 144L(N38B)
+PF29F01T2ALCQKA(N38B)                    89E3AD32C204         Intel 144L(N38B)
+SDUNCIAMA-064GB(BICS5)_4B            454999037AE4          Sandisk 112L BiCS5
+SDUNCIAMA-128GB(0T25)                  454898037664           Sandisk 112L BiCS5
+SDUNCIAMA-128GB(0T25)                  45489803766C          Sandisk 112L BiCS5
+SDUNCIAMB1TB(bics5Q)                      45489C037664          Sandisk(BiCS5)(QLC)
+SDUNCIAMC1TB(bics5Q)                     45489D037A64          Sandisk(BiCS5)(QLC)
+SDUNCIAMA-064GB(BICS5)_4B            454999037AEC          Sandisk 112L BiCS5
+SDUNCIAMA-256GB(BICS5)                 45499A037EEC          Sandisk 112L BiCS5
+SDUNCIAMA-064GB(BICS5)                 453E98037664           Sandisk 112L BiCS5
+SDUNCIAMA-064GB(BICS5)                 453E980376E4           Sandisk 112L BiCS5
+SDUNCIAMB-064GB(BICS5)                 453E9B03F264           Sandisk 112L BiCS5
+SDUNEIOMZ-128GCE(BICS5)               45499A037E64          Sandisk 112L BiCS5
+SDUNEIOMA-128GCE(BICS5)               45499A037E6C          Sandisk 112L BiCS5
+SDUNCIAMA-064GB(BICS5)_2B            454899037A64          Sandisk 112L BiCS5
+SDUNCIAMA-064GB(9T45)                  453EA8037AE4          Sandisk 112L BiCS5
+SDUNCIAMA-064GB(9T45)                  453EA8037A64          Sandisk 112L BiCS5
+SDUNCIAMA-064GB(BICS5)                 453E9803766C           Sandisk 112L BiCS5
+SDUNCIAMA1-064GB(BICS5)               453E99037A64          Sandisk 112L BiCS5
+SDUNEIAMA-064GCE(bics5)                453E99037A6C          Sandisk 112L BiCS5
+SDUNEIOMG-128GCE(BICS5)               4548980376E4           Sandisk 112L BiCS5
+SDUNCIAMA-064GB(BICS5)_2B            454899037A6C          Sandisk 112L BiCS5
+SDUNCIAMA-064GB(BICS5)_2B            454899037AE4          Sandisk 112L BiCS5
+SDUNCIAMA-064GB(BICS5)_2B            454899037AEC          Sandisk 112L BiCS5
+SDUNCIAMA-1T00B54DEC                  45489C03766C          Sandisk 112L BiCS5
+SDUNCIAMA-064GB(BICS5)_4B            454999037A6C          Sandisk 112L BiCS5
+SDUNCIAMA1TB(bics5Q)                     45489C0376E4          Sandisk 112L BiCS5_QLC
+SDUNCIAMA-1T00B54DEC                  45489C0376EC          Sandisk 112L BiCS5
+SDUNCIAMA-256GB(BICS5)                 45499A037EE4          Sandisk 112L BiCS5
+SDUNCIAMA-064GB(BICS5)_4B            454999037A64          Sandisk 112L BiCS5
+SDUNEIOMA-064GCE(BICS5)               45FF98037664           Sandisk 112L BiCS5
+SDUNEIOMA-064GCE(BICS5)               45FF99037A64           Sandisk 112L BiCS5
+SDUNEIOBA-128GCE(BICS5)                45FF9A037E64           Sandisk 112L BiCS5
+SDUNEIOMB-128GCE(BICS5)               45FF9B03F264           Sandisk 112L BiCS5
+SDUNCIAMA-1TB(bics5Q)                    45FF9C037664           Sandisk(BiCS5)(QLC)
+SDUNCIAMA-1TB(bics5Q)                    45FF9D037A64          Sandisk(BiCS5)(QLC)
+SDUNCIAMD-2TB(bics5Q)                   45FF9E037E64           Sandisk(BiCS5)(QLC)
+SDUNCIAMC-2TB(bics5Q)                    45409E037E64           Sandisk(BiCS5)(QLC)
+SDUNCIAMA-1TB(bics5Q)                    45419F03F264           Sandisk(BiCS5)(QLC)
+SDUNCIAMC-1TB(bics5Q)                    45499D037A64          Sandisk(BiCS5)(QLC)
+H27TDG8T2D                                       AD3A14030850         Hynix 14nm
+K9GDGD8U0B                                      EC3A9443A4CA         Samsung 14nm
+K9GDGD8U0D                                      EC3A94C3A4CA        Samsung 14nm
+H27QDG8D2B8R                                  AD3A14AB424A        Hynix 16nm
+H27QFG8PDM5R                                  AD3A18A36125         Hynix 16nm
+MT29F128G08CBECB(L94C)                  2C646456A5              Micron 16nm(L94C)
+K9GCGD8U0D                                      ECDE94F3A4C6         Samsung 16nm
+H25BFT9TC1(3DV7)_QLC                      AD892C1B30C0         Hynix 176L 3Dv7(QLC)
+H25T3QA88CX548                               AD892D1B30C0         Hynix 3Dv7(QLC)
+H25JGQ8F4M9R(V5QLC)                      AD892C5330A0         Hynix 3Dv5(QLC)
+H25BFT9TC1(3DV7)                              AD7E280B00C0         Hynix 176L 3Dv7
+H25BFT9TC1(3DV7)                              AD7E280B00C2         Hynix (HYV7)
+H25BFT9TC1*2(3DV7)                          AD7E290B00C0         Hynix 176L 3Dv7
+H25G9TC18CX488(3DV7)                     AD7E290B00C2         Hynix (HYV7)
+H25T2TC88C(3DV7)                             AD7E2A0B00C0         Hynix (HYV7)
+H25G9TD18CX576(3DV8)_1                 AD7E283B00D2         Hynix (HYV8)
+H25T2TD88C_2die(V8)                         AD7E293B00D2         Hynix HYV8
+SDUNCIAMA-064GB(BICS5)_4B            984999037A64          Toshiba 112L BiCS5
+SDUNCIAMA-256GB(BICS5)                 98499A037EE4          Toshiba 112L BiCS5
+TH58LKT1X45BADE(9T45)                    983EA8037AE4          Toshiba 112L BiCS5
+SDUNCIAMA-064GB(BICS5)_2B            984899037AEC          Toshiba 112L BiCS5
+TOSHI-1T00B54DEC                             98489C0376E4          Toshiba 112L BiCS5
+SDUNCIAMA-1T00B54DEC                  98489C0376EC          Toshiba 112L BiCS5
+TH58LKT2T25BA8H                              984899037AE4          Toshiba 112L BiCS5
+SDUNCIAMA-064GB(9T45)                  983EA8037A64          Toshiba 112L BiCS5
+TH58LKT0T25BA4C                               983E980376E4           Toshiba 112L BiCS5
+Toshiba-064GB(BICS5)                         983E9803766C           Toshiba 112L BiCS5
+TOSHI-064GB(BICS5)_2B                      984899037A6C          Toshiba 112L BiCS5
+TH58LKT0T25BA4D                              983E98037664           Toshiba 112L BiCS5
+TOSHI-064GB(BICS5)_2B                      984899037A64          Toshiba 112L BiCS5
+SDUNCIAMA-064GB(BICS5)_4B            984999037A6C          Toshiba 112L BiCS5
+TH58LKT3T25BA8J                                984999037AE4          Toshiba 112L BiCS5
+TH58LKT1T25BA4K                               9848980376E4           Toshiba 112L BiCS5
+TH58LKT2Y45BA8H                              9848A9037EE4          Toshiba 112L BiCS5
+SDUNCIAMA-256GB(BICS5)                 98499A037EEC          Toshiba 112L BiCS5
+SDUNCIAMA-064GB(BICS5)_4B            984999037AEC          Toshiba 112L BiCS5
+Toshiba-128GB(0T25)                           98489803766C          Toshiba 112L BiCS5
+SDUNCIAMA-256GB(BICS5)                 98499A037E64          Toshiba 112L BiCS5
+Toshiba-128GB(0T25)                           984898037664           Toshiba 112L BiCS5
+SDUNCIAMA-256GB(BICS5)                 98499A037E6C          Toshiba 112L BiCS5
+TH58LKB4F25BA8K(BICS5Q)                 98739C0376E4          KIOXIA(BiCS5)(QLC)
+TH58LKB8F25BA8J(BICS5Q)                  98779D037AE4          KIOXIA(BiCS5)(QLC)
+MT29F128G08CBCAB(L95B)                 89846454A9              Intel 16nm(L95B)
+MT29F128G08CBCAB(L95B)                 2C846454A9              Micron 16nm(L95B)
+MT29F128G08CBCAB(L84C)                 8964643CA1              Intel 20nm(L84C)
+MT29F128G08CBCAB(L84C)                 8964643CA5              Intel 20nm(L84C)
+MT29F128G08CBCAB(L85C)                 8984643CA5              Intel 20nm(L85A)
+MT29F128G08CBCAB(L85C)                 8984643CA9              Intel 20nm(L85C)
+FNMB47R512G1KLBAEJ4(B47R)            2CC30832EA30          Micron 176L(B47R)
+FNMB47R512G1KLBAEJ4(B47R)            2CC30832EA31          Micron 176L(B47R)
+FNMB47R512G1KLBAEJ4(B47R)            2CC30832EA34          Micron 176L(B47T)
+MT29F512G08MBLKE(B47T)                 2CC30832EA36          Micron 176L(B47T)
+MT29F2T08EMLDE(B47T)                     2CE38A32EA34          Micron 176L(B47T)
+FNMB47R512G1KLBAEJ4(B47R)*2        2CD38932EA30         Micron 176L(B47R)
+MT29F4T08EULEE(B47R)                       2CD38932EA31         Micron 176L(B47R)
+MT29F4T08EULKE(B47T)                       2CD38932EA34         Micron 176L(B47T)
+MT29F8T08EWLEE                                2CE38A32EA30          Micron 176L(B47R)
+FNMB47R512G1KLBAEJ4(B47R)*4        2CE38A32EA31          Micron 176L(B47R)
+MT29F1T08GBLCEJ4(N48r)                   2CD30C32EA30         Micron 176L(N48R)
+MT29F128G08CBCAB(L84C)                 2C64643CA1             Micron 20nm(L84C)
+MT29F128G08CBCAB(L84C)*2B            2C84E53CA5             Micron 20nm(L84C)
+MT29F128G08CBCAB(L84C)                 2C64643CA5             Micron 20nm(L84C)
+MT29F128G08CBCAB(L85C)                 2C84643CA5             Micron 20nm(L85A)
+MT29F128G08CBCAB(L85C)                 2C84643CA9             Micron 20nm(L85C)
+MT29F1T08EBLCH(B58R)                      2CD30832E830          Micron 232L(B58R)
+MT29F4T08EMLCH(B58R)                     2CD30832E831          Micron 232L(B58R)
+MT29F8T08EULCH(B58R)                     2CE38932E830           Micron 232L(B58R)
+MT29F8T08EULCH(B58R)                     2CE38932E831           Micron 232L(B58R)
+MT29F16T08EWLCH(B58R)                   2CF38A32E830          Micron 232L(B58R)
+MT29F16T08EWLCH(B58R)                   2CF38A32E831          Micron 232L(B58R)
+MT29F1T08EBLEH3W                           2CD30832E834          Micron 276L(B68S)
+MT29F1T08EBLEHD4                            2CD30832E835          Micron 276L(B68S)
+MT29F8T08EULEHD5                           2CE38932E834           Micron 276L(B68S)
+MT29F8T08EULEHD5                           2CE38932E835           Micron 276L(B68S)
+MT29F1T08EBLEH36(B68S)                   2CD30832E836          Micron 276L(B68S)
+SDYNSGDPM-128GIR1(1zMlc)             453C95937AD1         Sandisk 15nm[1z]
+SDTNSHAMA-016GB(7DFL)                 453AA4937A51          Sandisk 15nm[1z]
+SD15139-0128G                                   453AA6937E51          Sandisk 15nm[1z]
+SDTNSHAMA-064G                             453E96937ED1          Sandisk 15nm[1z]
+TC58NVG6DDLTA00                            45DE94937651          Sandisk 15nm[1z]
+TC58NVG7DDLTA00                            453A94937651          Sandisk 15nm[1z]
+TC58NVG6DDLTA00                            45DE949376D1          Sandisk 15nm[1z]
+TC58NVG7DDLTA00                            453A949376D1          Sandisk 15nm[1z]
+TC58NVG7DDLTA00                            453E96937E51           Sandisk 15nm[1z]
+SDINBDG4-64G(1zMlc)                        453E97937E51           Sandisk 15nm[1z]
+SDTNSHAMA-016GB(7DFL)*2              453CA5937ED1         Sandisk 15nm[1z]
+SDRNKCCCH-256G                              453CA5937E50          Sandisk 15nm[1z]
+SDTNSHAMA-016GB(7DFL)*2              453CA5937E51          Sandisk 15nm[1z]
+TC58NVG6DDLTA00*2B                       453A95937A51          Sandisk 15nm[1z]
+TC58NVG6DDLTA00*2B                       453A95937AD1         Sandisk 15nm[1z]
+SDTNSHAMA-016GB(7DFL)                 453EA6937E51          Sandisk 15nm[1z]
+SDYNSGERM-016G(1zMlc)                   453A96937E51          Sandisk 15nm[1z]
+SDTNSHAMA-016GB(7DFL)                 453AA4937AD1         Sandisk 15nm[1z]
+TC58NVG7DDLTA00*2B                       453C95937A51          Sandisk 15nm[1z]
+SDYNSGERM-0128G(1zMLC)               454897937E51           Sandisk 15nm[1z]
+SDYNSHERM1-0256G(1zMlc)               4548A7937E51          Sandisk 15nm[1z]
+SDYNSGERM-0160G(1zMLC)               455897937E51           Sandisk 15nm[1z]
+SDYNSGERM-0160G(1zMLC)               455897937ED1          Sandisk 15nm[1z]
+SDYNEHBRG-256G(BICS6)                   4548A8037AE5          Sandisk 162L BiCS6
+SDYNEHBRG1-256G(BICS6)                 4548A8037A65          Sandisk 162L BiCS6
+FYGLRJ08028M8A-128G                      4548A9037EE5          Sandisk 162L BiCS6
+FYGLRJ08028M6A-128G                      4540AA03F265          Sandisk 162L BiCS6
+FYGLRJ0185B6A-128G                         4540AB03F665          Sandisk 162L BiCS6
+FYGLRJ08028M8A-128G                      4548A9037E65          Sandisk BiCS6
+FYGLRJ08028M4B-128G(BiCS6Q)         4540AE03F265           Sandisk BiCS6_QLC
+FYGLRJ08028M4B-128G(BiCS6Q)         4540AE03F2E5           Sandisk BiCS6_QLC
+FYGLRJ08028M4C-128G(BiCS6Q)        4541AF03F665           Sandisk BiCS6_QLC
+FYGLRJ08028M4B-128G(BiCS6Q)         4541AF03F6E5           Sandisk BiCS6_QLC
+FYGLRJ08028M4C-128G(BiCS6Q)        4548AC037A65          Sandisk BiCS6_QLC
+FYGLRJ08028M4B-128G(BiCS6Q)         4548AC037AE5          Sandisk BiCS6_QLC
+FYGLRJ08028M4B-128G(BiCS6Q)         4548AE03F265           Sandisk BiCS6_QLC
+FYGLRJ08028M4C-128G(BiCS6Q)        4549AD037E65          Sandisk BiCS6_QLC
+FYGLRJ08028M4A-128G(BiCS6Q)        4549AD037EE5          Sandisk BiCS6_QLC
+SDYNEHBRG-256G(bics8)                    4549A9037EE6          Sandisk BiCS8
+SDYNEHBRG-256G(BiCS8)                   4540AA03F2E6          Sandisk BiCS8
+SDYNEHBRG-256G(BiCS8)                   4548A8037AE6          Sandisk BiCS8
+TH58LKT2F48BA8R(BiCS8Q)                 4548AC037AE6          Sandisk BiCS8_QLC
+TH58LKT3T48BA8J(bics8)                     9849A9037EE6          Koxia BiCS8
+MT29F128G08CBCAB(L95B)                 B5846454A9              Spectek 16nm(L95B)
+SDTNQFAMA-008G(6DDJ)*4                453C9693F457           Sandisk 19nm
+SANDISK_6DDJTA00                             45DE949376D7          Sandisk 19nm
+SDTNQFAMA-008G(6DDJ)                   45DE94937657          Sandisk 19nm
+MT29F128G08CBCAB(L85C)                 B584643CA5              Spectek 20nm(L85A)
+MT29F128G08CBCAB(L85C)                 B584643CA9              Spectek 20nm(L85C)
+H25G9TD18CX576(3DV8)                     AD7E283B00D0         Hynix 238L 3Dv8
+H25T2TD88C(HYV8)                             AD7E2A3B00D0         Hynix 238L 3Dv8
+H25G9TD18CX576(3DV8)                     AD89283B00D0         Hynix 238L 3Dv8
+H25T3TC88CX658(3DV8)                      AD89293B00D0         Hynix 238L 3Dv8
+MT29F128G08CBCEB(L05B)                  89844434AA              Intel 32L(L05B)
+MT29F128G08CBCEB(L05B)                  8984C434AA             Intel 32L(L05B)
+FNNB05A128G1KDBAB(B05A)              2C845832A100          Micron 32L(B05A)
+MT29F128G08EBCDB                           2C845832A104          Micron 32L(B05A)
+MT29F128G08EBCDB                           2C84D832A100         Micron 32L(B05A)
+H27QEG8M3MDA-BCC                        AD5C28BA0080         Hynix 48L 3Dv3
+H27Q2T8QFB9R                                   AD5C29BA0080         Hynix 48L 3Dv3
+H25QFT8A1A                                       AD5E28221080          Hynix 48L 3Dv3
+H27QDG8M2C8R                                 AD5A28BA0080         Hynix 48L 3Dv3
+H27QDG8T2C8R                                  AD5A14F30070          Hynix 3Dv2(HYV2)
+H27Q1T8YEC                                        AD5A15F30070          Hynix 3Dv2(HYV2)
+H27Q2T87EC9R                                    AD5A16F30070          Hynix 3Dv2(HYV2)
+MT29F1HT08EMHBB(B0KB)                  2CB47832AA04         Micron 32L(B0KB)
+MT29F384G08EBCBB(B0KB)                  2CB47832AA05         Micron 32L(B0KB)
+MT29F1HT08EMCBB(B0KB)                  2CB4F832AA04          Micron 32L(B0KB)
+MT29F3T08EUCBB                                2CCCF932AA04         Micron 32L(B0KB)
+MT29E6T08ETHBBM5                           2CCCF932AA05         Micron 32L(B0KB)
+MT29F128G08CBCEB(L05B)                  2C844434AA00          Micron 32L(L05B)
+MT29F128G08CBCEB(L05B)                  2C84C434AA00         Micron 32L(L05B)
+MT29F128G08CBCEE                            2CA4C534AA00         Micron 32L(L05B)
+H27QEG8M2A                                      AD5C282A0190         Hynix 72L 3Dv4
+H27Q2T8QEA9B                                   AD5C292A0190         Hynix 72L 3Dv4
+H27Q4T8LEA9R                                    AD5C2A2A0190         Hynix 72L 3Dv4
+H25QEM8A1BDA(V4M)                        AD5C14630890         Hynix 3Dv4 MLC
+H25QFT8A1A*2BANK                           AD5E29221090          Hynix 72L 3Dv4
+H25QFT8A1A                                       AD5E28221090          Hynix 72L 3Dv4
+H25QFTMF4A9R                                   AD5E2A221090         Hynix 72L 3Dv4
+MT29F256G08EBHAF_1(L06B)              89A46432AA04          Intel 32L(L06B)
+MT29F256G08EBHAF_1(L06B)              89A46432AA01          Intel 32L(L06B_B0KB)
+MT29F256G08EBHAF_1(L06B)              89A46432AA05          Intel 32L(L06B)
+PF29F48B2ALCTG2                               89B47832AA01          Intel (L06B_B0KB)
+PF29F02T2APCMG2                             89C4E532AA01          Intel (L06B_B0KB)
+PF29F02T2APCMG2                             89CCF932AA01         Intel (L06B_B0KB)
+PF29F04T2ASCMG2                              89D4E632AA01         Intel (L06B_B0KB)
+PF29F04T2ASCMG2                              89DCFA32AA01         Intel (L06B_B0KB)
+H25BFT8A1MDA-BCH                          AD5E283300A0         Hynix 96L 3Dv5
+H25BFT8A1M8R-BDJ                            AD7E283300A0         Hynix 96L 3Dv5
+H25BFT4M9R8R                                   AD5E293300A0         Hynix 96L 3Dv5
+H25BFT4M9R8R                                   AD5E2A3300A0         Hynix 96L 3Dv5
+H25BFT8A1M8R                                   AD7E283300A2         Hynix 96L 3Dv5
+H25T2TD88C(V8)                                  AD7E293B00D0         Hynix HYV8
+MT29F256G08CBCBB(L06B)                  2CA46432AA05         Micron 32L(L06B)
+MT29F2T08CUCBB(L06B)                      2CC4E532AA04         Micron 32L(L06B)
+MT29F2T08CQCBBG2(L06B)                 2CC4E532AA05         Micron 32L(L06B)
+MT29F512G08CECBB(L06B)                  2CA46432AA04         Micron 32L(L06B)
+MT29F256G08EBHAF_1(L06B)              2CA46432AA01         Micron 32L(L06B)
+K9AHGD8H0E                                       EC1E981F84C2          Samsung SSV6P
+K9DVGY8J5E                                         EC51DA1F8CC2        Samsung CER(SSV6P)
+K9CMGY8J5E                                        EC5E981F84C2          Samsung (SSV6P)
+K9OUGY8J5E                                        EC5FD91F88C2          Samsung CER(SSV6P)
+K9DVGB8J1B                                        EC52DBAF8ECD         Samsung CER(SSV6)
+K9DUGY8J5C                                        EC5FDAAF8CCD        Samsung CER(SSV6)
+K9BKGD8J1A                                        EC5ED9AF88CD         Samsung SSV6P
+K9DVGY8J5B                                        EC51DAAF8CCD        Samsung CER(SSV6)
+K9DVGY8J5B                                        EC51DBAF8ECD         Samsung SSV6
+K9DVGY8J5E                                         EC52DB1F8EC2          Samsung SSV6
+K9AHGD8J0E                                        EC1EA88F88C1          Samsung SSV7
+K9OUGY8J5D                                       EC1FE98F8EC1           Samsung SSV7
+K9CMGD8J0D                                       EC51EA8F81C1          Samsung CER(SSV7)
+K9AFGD8J0D                                        EC52EE4B8EC1         Samsung SSV7_CER(QLC)
+K9AHGD8J0D                                       EC5EA88F88C1          Samsung SSV7
+K9AHGD8J0D                                       EC5FE98F8EC1           Samsung CER(SSV7)
+K9XVGD8J5C(V7Qlc)                            EC51ED4B8CC1              Samsung SSV7_CER(QLC)
+K9ADGD8U0E                                       EC1A882F80C9          Samsung 48L 3Dv3(SSV3_TLC)
+K9GFGD8F0M                                       EC1C945364C9          Samsung SSV3_MLC
+MT29F256G08EBHAF_1(L06B)              B5A46432AA04         Spectek 32L(L06B)
+FNNB16A256G1DHBAF(B16A)              B5A40832A100          Spectek (B16A)
+SDTNAIAMA-032G                               453C98B376F1          Sandisk 48L BiCS2
+SDTNAIAMA-032G                               453C98B376F9          Sandisk 48L BiCS2
+SDTNAIAMA-032G                               453C98B37679          Sandisk 48L BiCS2
+K9AFGD8J0M                                       EC5E983F84CB          Samsung CER(SSV4_TLC)
+K9AFGD8J0M                                       EC1E983F84CB          Samsung 64L 3Dv4(SSV4)
+K9AFGD8H0A                                       EC1C983F84CB          Samsung 64L 3Dv4(SSV4)
+SANDISK_7T23TA0D                             453A98B37672          Sandisk 64L BiCS3
+SDYNAIAMA-032G(8T23)                     453C98B37672          Sandisk 64L BiCS3
+SANDISK_8T23TA0D                             453C98B376F2          Sandisk 64L BiCS3
+SDYNBICMA-032G                               453C9AB37E72          Sandisk 64L BiCS3
+SDYNBIAMA-032G                               453C9BB37E72          Sandisk 64L BiCS3
+SDYNAIAMA-064G(9T23)                     453E98B37672           Sandisk 64L BiCS3
+SDZNBIAMA-064G                               453E98B376F2           Sandisk 64L BiCS3
+SDYNAIAMA-064G(8T23*2B)               453E99B37A72          Sandisk 64L BiCS3
+SDYNAIAMA-064G(8T23*2B)               453E99B37AF2          Sandisk 64L BiCS3
+9316DVJAF06N                                    453E9BB37E72           Sandisk 64L BiCS3
+SDYNAIAMA-064G(8T23*8B)               45409BB37E72           Sandisk 64L BiCS3
+SDYNBIAMA-064G                               454899B37A72          Sandisk 64L BiCS3
+SDYNBIAMA-032G                               454899B37AF2          Sandisk 64L BiCS3
+SDYNAIAMA-064G(8T23*8B)               45499BB37E72           Sandisk 64L BiCS3
+SDYNAIAMA-064G(8T23*4B)               45489AB37E72          Sandisk 64L BiCS3
+SDUNBIEMM-32G                                45489AB37EF2          Sandisk 64L BiCS3
+SDTNAIAMA-064G                               453E99B37A71          Sandisk 48L BiCS2
+SDTNAIAMA-064G                               453E99B37A79          Sandisk 48L BiCS2
+SDTNAIAMA-120G                               45489AB37E71          Sandisk 48L BiCS2
+SDTNAIAMA-120G                               45489AB37E79          Sandisk 48L BiCS2
+SNDK 512GB                                        45489AB37EF9          Sandisk 48L BiCS2
+SDTNAIAMA-032G                               453C98B37671          Sandisk 64L BiCS3
+SDYNAIAMA-064G(9T23)*4B               45499AB37E72          Sandisk 64L BiCS3
+SNDK 128GB                                        45499AB37EF2          Sandisk 64L BiCS3
+TC58NVG6DDLTA00                            98DE94937651          Toshiba 15nm[1z]
+SDTNSHAMA-016GB(7DFL)*2              983CA5937ED1         Toshiba 15nm[1z]
+SDTNSHAMA-016GB(7DFL)                 983AA4937A51          Toshiba 15nm[1z]
+SDTNSHAMA-016GB(7DFL)                 983AA4937AD1         Toshiba 15nm[1z]
+TC58NVG7DDLTA00*2B                       983C95937A51          Toshiba 15nm[1z]
+TC58NVG7DDLTA00*2B                       983C95937AD1         Toshiba 15nm[1z]
+TC58NVG6DDLTA00*4B                       983EA6937E51          Toshiba 15nm[1z]
+TH58TFT1EFKBA8N                              983EA6937ED0          Toshiba 15nm[1z]
+TH58TFT1DFLBA8P                               983EA6937ED1          Toshiba 15nm[1z]
+TC58NVG6DDLTA00*2B                       983A95937AD1         Toshiba 15nm[1z]
+TC58NVG7DDLTA00*2B                       983A95937A51          Toshiba 15nm[1z]
+TC58NVG6DDLTA00                            98DE949376D1          Toshiba 15nm[1z]
+TC58NVG7DDLTA00                            983A949376D1          Toshiba 15nm[1z]
+TH58TFT0DFLBA8H                              983CA5937E51          Toshiba 15nm[1z]
+TC58NVG7DDLTA00                            983A94937651          Toshiba 15nm[1z]
+TH58LKT1T25BA8K                               983EA8037AE5          Toshiba 162L BiCS6
+TH58LKT2V46BA8S                               983EA9037E65          Toshiba 162L BiCS6
+TH58LKT1T25BA8K                               9848A8037AE5          Toshiba 162L BiCS6
+TH58LKT1T25BA8K                               9848A8037A65          Toshiba 162L BiCS6
+TH58LKT1T25BA8K                               9848A9037EE5          Toshiba 162L BiCS6
+TH58LKT3T46BA8S                               9849A9037EE5          Toshiba 162L BiCS6
+TH58LKT2F46BA8K(bics6)(QLC)            9848AC037AE5          Toshiba BiCS6_QLC
+TH58LKT3F46BA8J(bics6)(QLC)             9849AD037EE5          Toshiba BiCS6_QLC
+TC58TEG6DDJTA00                              98DE948376D7          Toshiba 19nm
+SDTNQFAMA-008G(6DDJ)*4                983C9693F457           Toshiba 19nm
+TH58TEG9TDKTA00                              983CA9927AD0         Toshiba 19nm[1y]
+TH58TET0THLBA8H                              983C99A37AD1         Toshiba 15nm[1z]
+SDTNQFAMA-008G(6DDJ)                   98DE94937657          Toshiba 19nm
+TC58NVG6D2HTA00_512                     98DEA49276D7         Toshiba 19nm
+TC58TEG6DDJTA00                              98DE949376D7          Toshiba 19nm
+TC58NVG6D2HTA00                            98DEA48276D6         Toshiba 24nm
+TC58TEG8T22TA0D                              983C98B376F1          Toshiba 48L BiCS2
+TH58TFT1T22BA8H                              983E99B37A71          Toshiba 48L BiCS2
+TH58TFT1T22BA8H                              983E99B37AF1          Toshiba 48L BiCS2(3)
+YMN08TB1B1AU1B_64GB(JGS)             9BC449251000                  YMTC 3Dv2-JGS-64L(x1-9050)
+YMN08TB1B1AU1B_32GB(JGS)             9BC348251000                  YMTC 3Dv2-JGS-64L(x1-9050)
+YMN08TB1B1HU1B(JGS)                      9BC54A251000              YMTC 3Dv2-JGS-64L(x1-9050)
+YMN0WQC1B1AC6C(HUS)                   9BD5588D2000                 YMTC 3Dv3-HUS-128L(x2-6070)
+YMN09TC1B1DC6C_64GB(TAS)            9BC529492000                   YMTC 3Dv3-TAS-128L(x2-9060)
+YMN09TC1B1DC6C_64GB(TAS)            9BC428492000                   YMTC 3Dv3-TAS-128L(x2-9060)
+YMTC(9B,C6,2A,49,20,00)(TAS)             9BC62A492000          YMTC TAS (x2-9060)
+YMN0AQF1B1JCAD(EMS-128G)           9BC55C553000                YMTC 3Dv4-EMS-232L(x3-6070)
+YMN0AQF1B1JCAD(EMS)                     9BC65D553000           YMTC 3Dv4-EMS-232L(x3-6070)
+YMN0ATF1W00CAD(WDS)                   9BC558713000             YMTC 3Dv4-WDS-232L(x3-9070)
+YMTC(9B,C6,59,71,30,00)(WDS)            9BC659713000           YMTC 3Dv4-WDS-232L(x3-9070)
+KRN09TC1W03MXD_64GB(WYS)          9BC428493000              YMTC 3Dv4-WYS-128L(x3-9060)
+YMN09TC1B1HCAD(WYS)                    9BC428494000         YMTC 3Dv4-WYS-128L(x3-9060)
+YMN09TC1B1DCAD(WYS)                    9BC529493000         YMTC 3Dv4-WYS-128L(x3-9060)
+YMN09TF1B5DCBE(WTS)                      9BC458554000          YMTC WTS(X4-9060)
+YMN09TF1B5JCBE(WTS)                       9BC559554000          YMTC WTS(X4-9060)
+YMN0ATF1B1HPAD2(WTS)                   9BC428554000          YMTC WTS(X4-9060)
+YMN0BQF1B5JCBE(PTS)                       9BC65D954000          YMTC PTS(X4-6080)
+YMN0BQF1B5HCBE(PTS)                      9BC65C954000          YMTC PTS(X4-6080)
+YMN0ATF1B5JCBE(SQS)                       9BC659754000          YMTC SQS(X4-9070)
+YMN0ATF1B5HFBE(SQS)                      9BC558754000          YMTC SQS(X4-9070)
+YMN0ATF1B5JFBE(SQS)                       9BC659794000          YMTC SQS(X4-9070)
+YMN0ATF1B5HFBE(SQS)                      9BC558794000          YMTC SQS(X4-9070)
+MT29F2T08GBLBHD4(N69R)                2CE31C42E831          Micron N69R
+TH58LKT2F48BA8R(BiCS8Q)                 4540AE03F2E6           Sandisk BiCS8_QLC
+SDUNEIOMA-1TBCE(bics5)                  45419B03F264           Sandisk 112L BiCS5
+SDUNEIOBA-128GCE(bics5)                 45FF9A037E6C          Sandisk 112L BiCS5
+FYGLRJ08028M4D-128G(BiCS6Q)        4549AF03F665           Sandisk BiCS6_QLC
+TH58TFG9T23TA2D                              983E98B37672           Toshiba 64L BiCS3
+TH58TFT0T23BA4K                               983E98B376F2           Toshiba 64L BiCS3
+TH58TFT1W23BASH                             983E99B37AF2          Toshiba 64L BiCS3
+TH58TFT1V23BA8H                              983E99B37A72          Toshiba 64L BiCS3
+TC58TFG8T23TA0D(8T23*4B)               98489AB37EF2          Toshiba 64L BiCS3
+TC58TFG8T23TA0D                              983C98B376F2          Toshiba 64L BiCS3
+TC58TFG8T23TA0D                              983C98B37672          Toshiba 64L BiCS3
+TC58TFG8T23TA0D                              983C9AB37E72          Toshiba 64L BiCS3
+SDYNAIAMA-064G(8T23*8B)               98409BB37E72           Toshiba 64L BiCS3
+TC58TFG7T23TA0D                              983A98B37672          Toshiba 64L BiCS3
+TH58TFT2V23BA8J                               984899B37A72          Toshiba 64L BiCS3
+TH58TFT2V23BA8J                               984899B37AF2          Toshiba 64L BiCS3
+TOSHI-032G(8T23*8B)                         98499BB37E72           Toshiba 64L BiCS3
+SDYNAIAMA-064G(9T23)*4B               98499AB37E72          Toshiba 64L BiCS3
+TH58TGT3V23BB8N(9T23)                    98499AB37EF2          Toshiba 64L BiCS3
+TH58LJT3V24BB8N(9T24)                     98499AB37EE3          Toshiba 64L BiCS3
+MT29F256G08EBHAF(B16A)                 89A48832A100          Intel 64L(B16A)
+JS29F256G08EBHAF_1(B16A)                89A40832A104          Intel 64L(B16A)
+JS29F256G08EBHAF_2(B16A)                89A40832A108          Intel 64L(B16A)
+JS29F256G08EBHAF(B16A)                   89A40832A100          Intel 64L(B16A)
+PF29F04T4AWCTH2                             89C48932A100          Intel 64L(B16A)
+JS29F512G08EBHAF_1(B17A)                89C40832A600          Intel 64L(B17A)
+MT29F512G08EBHAF_1(B17A)              89C40832A601          Intel 64L(B17A)
+PF29F08T2AWCTH1                             89D48932A600          Intel 64L(B17A)
+MT29F512G08EBHAF2                          89E48A32A600          Intel 64L(B17A)
+MT29F01T2ALCQH1(N18)                    89D40C32AA00         Intel 64L(N18A)
+PF29F16T2AWCQH1(N18)                    89E48D32AA00         Intel 64L(N18A)
+MT29F256G08EBHAF(B16A)                 2CA40832A100          Micron 64L(B16A)
+MT29F256G08EBHBF-R(B16C)             2CA40832A104          Micron 64L(B16A)
+MT29F512G08EDCCG(B16E)                 2CA40832A108          Micron 64L(B16A)
+MT29F256G08EBHAF(B16A)                 2CA48832A100          Micron 64L(B16A)
+MT29F256G08EBHAF1(B16C)               2CC48932A104          Micron B16C
+JS29F256G08EBHAF_1(B16A)                B5A40832A1              Spectek 64L(B16A)
+MT29F256G08EBHAF(B16A)                 B5A48832A100          Spectek 64L(B16A)
+JS29F512G08EBHBF(B27-1)                  89C41832A200          Intel 96L(B27A)
+MT29F512G08EBHBF                            89C42832A200          Intel 96L(B27A)
+PF29H01T2AMCTJ1                              89C41832A201          Intel 96L(B27A)
+MT29F4T08EUHBF                                89D49932A200          Intel 96L(B27A)
+JS29F512G08EBLCE(B27B)                    89C30832E600          Intel 96L(B27B)
+JS29F512G08EBLCE_1(B27B)                 89C30832E601          Intel 96L(B27B)
+MT29F01T2ALCQJ1(N28)                     89D31C32C600         Intel 96L(N28A)
+PF29F04T2ANCQJ2(N28A)                   89E39D32C600          Intel 96L(N28A)
+MT29F512G08EBHAF_1(B17A)              2CC40832A600          Micron 64L(B17A)
+MT29F512G08EBHAF_1(B17A)              2CC40832A601          Micron 64L(B17A)
+MT29F4T08EUHAF                               2CD48932A600         Micron 64L(B17A)
+MT29F256G08EBHAF1                          2CD48932A601         Micron 64L(B17A)
+MT29F512G08EBHAF2                          2CE48A32A600          Micron 64L(B17A)
+MT29F512G08EBHAF1                          2CE48A32A601          Micron 64L(B17A)
+MT29F01T2ALCQH1(N18)                    2CD40C32AA00         Micron 64L(N18A)
+PF29F16T2AWCQH1(N18)                    2CE48D32AA00         Micron 64L(N18A)
+K9AFGD8J0A_1                                     EC1E98BF84CC          Samsung 92L 3Dv5
+K9AFGD8H0B*2B                                  EC1ED9BF88CC         Samsung 92L 3Dv5
+K9AHGD8J0A                                       EC5E98BF84CC          Samsung 92L 3Dv5
+K9AHGD8J0A*2B                                  EC5FD9BF88CC         Samsung 92L 3Dv5
+K9AFGD8H0B                                       EC1C98BF84CC         Samsung 92L 3Dv5
+MT29F512G08EBHBF(B27-1)                2CC41832A200          Micron 96L(B27A)
+MT29F512G08EBHBF(B27-2)                2CC41832A201          Micron 96L(B27A)
+MT29F512G08EBHBF(B27)                    2CC40832A200          Micron 96L(B27A)
+MT29F512G08EBHBF(B27)*4                2CE49A32A200          Micron 96L(B27A)
+MT29F8T08EWHBFM5(B27)                  2CE49A32A201          Micron 96L(B27A)
+MT29F512G08EBHBF(B27)*2                2CD49932A200         Micron 96L(B27A)
+MT29F4T08EUHBF(B27A)                     2CD49932A201         Micron 96L(B27A)
+MT29F512G08EBLGE(B27B)                  2CC30832E601          Micron B27C
+MT29F512G08EBLGE(B27B)                  2CC30832E604          Micron B27C
+FBNB57T512G1KLBAEJ4(B57T)             2CC30832E630          Micron 96L(B57T)
+PF29F512G08EBLCE(B27B)*4                2CE38A32E600          Micron 96L(B27B)
+MT29F2T08EMLCE(B27B)                     2CE38A32E601          Micron 96L(B27B)
+PF29F512G08EBLCE(B27B)                   2CC30832E600          Micron 96L(B27B)
+MT29F1T08EBLCE                                 2CD38932E600          Micron 96L(B27B)
+BW29F1T08EMLCE                               2CD38932E601          Micron 96L(B27B)
+BW29F4T08EMLCE                               2CD38932E604          Micron 96L(B27B)
+MT29F01T2ALCQJ1(N28)                     2CD39C32C600         Micron 96L(N28A)
+MT29F01T2ALCQJ1(N28)                     2CD31C32C600         Micron 96L(N28A)
+MT29F01T2ALCQJ1(N28)*2B                2CE39D32C600         Micron 96L(N28A)
+MT29F01T2ALCQJ1(N28)*4B                2CF39E32C600          Micron 96L(N28A)
+MT29F2T08GELDHD4(N58R)                2CD30842EE31          Micron N58R
+MT29F16T08EWLEHD8(B68S)               2CF38A32E834          Micron 276L(B68S)
+MT29F32T08GWLBHD6(N69R)             2C039E42E834           Micron N69R
+MT29F16T08GULBHD5(N69R)              2CF39D42E834          Micron N69R
+MT29F8T08GMLBHD4(N69R)               2CE31C42E834          Micron N69R
+MT29F4T08GELBHD4(N69R)                 2CC48932A108          Micron N69R
+MT29F4T08EULKE(B47T)                       2CD38932EA36         Micron 176L(B47T)
+MT29F8T08EWLKE(B47T)                      2CE38A32EA36          Micron 176L(B47T)
+PF29F01T2ALCQKA(N38B)                    89CB9832C204          Intel 144L(N38B)
+YMN08TB1B1HU1B(JGS)                      9BC318251000          YMTC 3Dv2-JGS-64L(x1-9050)
+H25T2TD48C(V9)                                  AD89284B00E0          Hynix HYV9
+H25T3TD88C(V9)                                  AD89294B00E0          Hynix HYV9
+H25T4TDG8C(V9)                                 AD892A4B00E0         Hynix HYV9
+TH58LKT1T48BA4K(bics8)                     9848A8037AE6          Koxia BiCS8
+TH58LKT2F48BA8R(bics8Q)                  9848AC037AE6          Koxia BiCS8 QLC
+TH58LKT3F48BA8R(bics8)                     9849AC037AE6          Koxia BiCS8
+TH58LKT3F48BA8S(bics8)                     9849AD037EE6          Koxia BiCS8
+TH58LKT4F48BA8S(bics8Q)                  9840AD037EE6          Koxia BiCS8 QLC
+TH58LLT0V49BA4R(bics9)                     983EA8037AE7          Koxia BiCS9
+TH58LLT2V49BA8S(bics9)                     9848A9037EE7          Koxia BiCS9
+MT29F8T08EULEE(B47R)                       2CE38A32EA33          Micron 176L(B47R)
+PF29F01T2BLCQKM(N38E)                   89D32C32C608         Intel,N38E
+K9AHGD8J0E(V6P)                                EC5E981F84D2          Samsung,SSV6P
+K99UGY8J5C(V7Q)                               EC5FAC4B88C1         Samsung,SSV7 QLC
+K9XVGD8J5D(V9)                                 EC51ED6B8CC3         Samsung,SSV9
+K9YYGD8J5D(V9)                                  EC52EE6B8EC3          Samsung,SSV9
+K9YYGA8J1D(V9)                                  EC53EF6B81C3          Samsung,SSV9
+K9OVGY8J5D(V9T)                               EC51E99F8CC3          Samsung,SSV9T
+K9XVGY8J5A(V5)                                  EC51DD6B88CC        Samsung,SSV5
+SDUNEIOMA-64GCE(bics6)                  453EA8037A65          Sandisk BiCS6
+PF29F08T2AOCQK1(N38)                     892BAF32C600          Intel N38A
+PF29F08T4AOCQK1(N38)                     892BAF32C600          Intel N38A
+PF29F01T2ALCQK1(N38A)                    89CB9832C600          Intel N38A
+MT29F2T08EUHAF(B16A)                     2CC48932A100          Micron B16A
+MT29F2T08EUHAF(B16A)                     2CC48932A101          Micron B16A
+FNNM26A256G1KHBAG                       2CA36032C600          Spectek(M26A to N28)
+SDUNCIAMA1-064GB                          454999B37A6B          Sandisk 96L BiCS4
+SDUNCICMA-032GB                            453C9AB37E6B          Sandisk 96L BiCS4
+SDUNCIAMA-064GB_2B(0T24)             454899B3FA6B          Sandisk 96L BiCS4
+SDUNCIAMA-0256GB                          454899B37AE3          Sandisk 96L BiCS4
+SDUNCIAMA-128GB(8T24*4B)             45499BB37E63           Sandisk 96L BiCS4
+SDUNCIAMA-256GB_4B(9T24)             45499AB37E6B          Sandisk 96L BiCS4
+SDUNCIAMA-256GB_4B(9T24)             45499AB37E63          Sandisk 96L BiCS4
+SDUNCIAMA-128GB(8T24*4B)             454998B37E6B           Sandisk 96L BiCS4
+SDUNCIAMA-128GB(8T24*4B)             454998B37E63           Sandisk 96L BiCS4
+SDUNDIAMB-64GCE(Bics4.5)               454899B3FAE3          Sandisk 96L BiCS4
+SDUNCIAMA-032GB_4B(Bics4.5)          45489AB3FE6B          Sandisk 96L BiCS4
+SDUNCIAMA-128GB_4B(0T24)             45489AB37E6B          Sandisk 96L BiCS4
+SDUNCIAMA-128GB_4B(0T24)             45489AB37E63          Sandisk 96L BiCS4
+SDUNCIAMA-0128GB                          45489AB37EEB          Sandisk 96L BiCS4
+TH58LJB4F24BA8K(fsp0)                       45739CB376EB          Sandisk 96L BiCS4
+SDUNCIAMA-064GB_2B(0T24)             454899B3FA63          Sandisk 96L BiCS4
+SDUNCIAMA-064GB_2B(0T24)             454899B37AEB          Sandisk 96L BiCS4
+SDUNCIAMA-064GB_2B(0T24)             454899B37A6B          Sandisk 96L BiCS4
+SDUNCIAMA-064GB_2B(0T24)             454899B37A63          Sandisk 96L BiCS4
+SDUNCIAMA-064GB_4B(9T24)             45409BB37E6B          Sandisk 96L BiCS4
+0251DXDE50ZC                                    45409BB3FE6B           Sandisk 96L BiCS4
+SDUNCIAZZ-256GCE(Bics4.5)               453E99B3FA6B          Sandisk 96L BiCS4
+SDUNCIAMA-064GB(8T24*2B)             453E99B37AEB          Sandisk 96L BiCS4
+SDUNCIAMA-064GB(8T24*2B)             453E99B37AE3          Sandisk 96L BiCS4
+SDUNCIAMA-064GB(8T24*2B)             453E99B37A6B          Sandisk 96L BiCS4
+SDUNCIAMA-064GB(Bics4.5)               453E98B3F66B           Sandisk 96L BiCS4
+SDUNCIAMA-064GB(Bics4.5)               453E98B3F663           Sandisk 96L BiCS4
+SDUNDIAMA-64GCE(Bics4.5)               453E98B3F6E3           Sandisk 96L BiCS4
+SDUNCIAMC-064GB(Bics4.5)               453E9AB3FE6B          Sandisk 96L BiCS4
+SDUNCIAMA-064GB_1(9T24)               453E98B3766B           Sandisk 96L BiCS4
+SDUNCIAMA-0256GB                          453E98B376EB           Sandisk 96L BiCS4
+SDUNCIAMA-064GB_1(9T24)               453E98B37663           Sandisk 96L BiCS4
+SDUNCIAMB1-064GB_4die                  453E9AB37E6B          Sandisk 96L BiCS4
+SDUNCIAMA1-064GB-4Die                 453E9A037E64          Sandisk BiCS5
+SDUNEIOBB-128GCE                           45409A037E64          Sandisk BiCS5
+SDUNEIOBA-128GCE                           45409A037EE4          Sandisk BiCS5
+SDUNEIOMA-128GCE                          45409B03F264           Sandisk BiCS5
+SDUNEIOMA-128GCE                          45409B03F26C          Sandisk BiCS5
+FYGLRJ08028M3A-128G                      453EA8037AE5          Sandisk 162L BiCS6
+FYGLRJ08028M6A-128G                      4540AA03F2E5          Sandisk 162L BiCS6
+FYGLRJ0185B6A-128G                         4541AB03F665          Sandisk 162L BiCS6
+SDYNEHBRGM-256G                           4549A9037E65          Sandisk 162L BiCS6
+SDYNEHBRGM-256G                           4549A9037EE5          Sandisk 162L BiCS6
+SDYNEHBRGK-256G                             4549AA03F2E5          Sandisk 162L BiCS6
+SDWNCJAMA_1V2-128GCE(8F24)                45739CB37663          Sandisk(BiCS4)(QLC)
+SDWNCJAMA_1V2-128GCE(8F24)               45739CB3766B          Sandisk(BiCS4)(QLC)
+SDWNCJAMA_1V2-128GCE(8F24)               45739CB376E3          Sandisk(BiCS4)(QLC)
+SNDK-1TB(bics4Q)                               45739DB37A63          Sandisk(BiCS4)(QLC)
+Sandisk_FXE4(Bics4.5)                           453C98B3F6EB          Sandisk 96L BiCS4
+SDUNCIAMA-032GB(Bics4.5)               453C98B3F66B          Sandisk 96L BiCS4
+SDUNCIAMA-032GB(Bics4.5)               453C98B3F663          Sandisk 96L BiCS4
+SDUNCIAMA-032GB(8T24)                  453C98B3766B          Sandisk 96L BiCS4
+SDUNCIAMA-032GB(8T24)                  453C98B37663          Sandisk 96L BiCS4
+1215DFKHEOFC-0128GB(Bics4.5)         45499AB3FEE3           Sandisk 96L BiCS4
+SDUNCIAMA-032GB-toggle                453C98B376EB          Sandisk 96L BiCS4
+SDUNCIAMA2-064GB                          45499AB37EEB          Sandisk 96L BiCS4
+SDUNCIAMA-064GB_4B                       45499AB3FE6B          Sandisk 96L BiCS4
+14756YFFN50NZ-064GB(Bics4.5)         45499AB3FE63          Sandisk BiCS4
+SDTNAIAMA_H45-64GB(bics4)             453E99B37A63          Sandisk BiCS4
+SDUNCIAMA-064GCE(bics5)                450098037664           Sandisk BiCS5
+SDUNCIAMA-128GB(8T24*4B)             45499BB37E6B          Sandisk 96L BiCS4
+SDUNCIAMB-0512GB                          45709BB37E6B          Sandisk 96L BiCS4
+SNDK-1TB(bics4Q)                               45409EB37E63           Sandisk(BiCS4)(QLC)
+SNDK-1TB(bics4Q)                               45419FB37E63           Sandisk(BiCS4)(QLC)
+SNDK 128GB(bics4Q)                           98779DB37AE3          Sandisk(BiCS4)(QLC)
+SDTNQFAMA-008G(6DDK)                  45DE949376D0          Sandisk A19nm[1y]
+SNDK 05485 8G                                   45DEA8927650          Sandisk A19nm[1y]
+SDTNQFAMA-0032G(8DDK)                453CA5937ED0         Sandisk A19nm[1y]
+SNDK 05485 32G                                  453CAA927E50          Sandisk A19nm[1y]
+SDTNQFAMA-008G(6DDK)                  45DE94937650          Sandisk A19nm[1y]
+SDTNRIAMA-008GK                             453EAB927E50          Sandisk A19nm[1y]
+SNDK 05485 16G                                  454CA9927A50          Sandisk A19nm[1y]
+TC58LJG8T24TA0D(Bics4.5)                  983C98B3F663          Toshiba 96L BiCS4
+TH58LKT0T2MBADE(Bics4.5)                983C98B3F6E3          Toshiba 96L BiCS4
+SDUNCIAMA-064GB(8T24*2B)             983E99B37AEB          Toshiba 96L BiCS4
+TH58LJT1T24BA8C                               983E9AB37EE3           Toshiba 96L BiCS4
+TH58LJB4F24BA8K(fsp0)                       98739CB376E3          Toshiba 96L BiCS4
+SDUNCIAMA-064GB_4B                       98499AB3FE6B          Toshiba 96L BiCS4
+TC_8T24-032GB_2                                983398B37663           Toshiba 96L BiCS4
+TC_8T24-032GB_2                                983C98B37663          Toshiba 96L BiCS4
+TC58LJG8T24TA0D                               983C98B3766B          Toshiba 96L BiCS4
+TC58LJG8T24TA0D                               983C98B376E3          Toshiba 96L BiCS4
+SDUNCIAMA-064GB(8T24*2B)             983E99B3FA6B          Toshiba 96L BiCS4
+Toshiba_FXE4(Bics4.5)                          983C98B3F66B          Toshiba 96L BiCS4
+TH58LJT1V24BA8H                               983E99B37AE3          Toshiba 96L BiCS4
+Toshiba_FXE4(Bics4.5)                          983C98B3F6EB          Toshiba 96L BiCS4
+SDUNCIAMA-064GB_2B(0T24)             984899B37A6B          Toshiba 96L BiCS4
+TOSHI-064GB_1(9T24)                         983E98B37663           Toshiba 96L BiCS4
+TC58LJG9T24TA0D                               983E98B3766B           Toshiba 96L BiCS4
+TH58LJT1T24BA8C(9T24)                      983E98B376E3           Toshiba 96L BiCS4
+TH58LJT1T24BA8C(9T24)                      983E98B3F6E3           Toshiba 96L BiCS4
+SDUNCIAMA-064GB_2B(0T24)             984899B3FA63          Toshiba 96L BiCS4
+SDUNCIAMA-064GB_2B(0T24)             984899B37AEB          Toshiba 96L BiCS4
+TH58LJT2T24BA8H                               984899B37AE3          Toshiba 96L BiCS4
+TH58TFG8DFKBA4K(8DFK)                   983AA4937AD0         Toshiba A19nm[1y]
+SDTNQFAMA-0032G(8DDK)                983CA5937ED0         Toshiba A19nm[1y]
+SDTNQFAMA-008G(6DDK)                  98DE949376D0          Toshiba A19nm[1y]
+SDTNQFAMA-008G(6DDK)                  98DE94937650          Toshiba A19nm[1y]
+"""
+
+SMI_MAKER_BY_BYTE = {
+    "2C": "Micron", "89": "Intel", "45": "SanDisk", "98": "Toshiba/Kioxia",
+    "AD": "SK Hynix", "EC": "Samsung", "9B": "YMTC", "20": "STMicro/Numonyx",
+    "C8": "ESMT/GigaDevice", "EF": "Winbond", "C2": "Macronix",
+    "01": "Spansion/AMD", "B5": "SpecTek", "92": "Eon", "4A": "Kingston",
+}
+
+_SMI_LINE_RE = re.compile(
+    r"^\s*(?P<part>\S.*?)\s+(?P<fid>[0-9A-Fa-f]{8,16})\s+(?P<desc>\S.*?)\s*$")
+
+# Меры предосторожности: TLC в списке не пишут явно (только QLC/MLC/SLC),
+# поэтому тип ячейки выводится по семейству поколений; там, где семья не
+# говорит однозначно, остаётся честное "3D NAND"/пусто.
+_SMI_TLC_PATTERNS = (
+    r"\bBICS[2-6]\b", r"\bSSV[4-6]", r"\b3DV[4-6]\b",
+    r"\bN[4568]\dR?\b", r"\bB1[6-9]A?\b", r"\bB2[0-9]A?\b",
+    r"\bB3[0-9]R?\b", r"\bB4[0-9]R?\b",
+)
+
+def _smi_cell_from_desc(desc):
+    d = desc.upper()
+    m = re.search(r"\b(QLC|MLC|SLC)\b", d)
+    if m:
+        return m.group(1)
+    if re.search(r"\(\s*V4Q\s*\)|BICS5Q", d):
+        return "QLC"
+    for pat in _SMI_TLC_PATTERNS:
+        if re.search(pat, d):
+            return "TLC (3D)"
+    if re.search(r"\b\d{2,3}L\b", d):
+        return "3D NAND"
+    return ""
+
+def _smi_capacity_from_part(part):
+    m = re.search(r"[-_](\d)TB\b", part, re.IGNORECASE)
+    if m:
+        return f"{m.group(1)}TB"
+    m = re.search(r"[-_](\d{3})GB?\b", part, re.IGNORECASE)
+    if m:
+        return f"{int(m.group(1))}GB"
+    return ""
+
+def merge_smi_support_list():
+    """Разбирает вшитый support list SMI и доливает записи в FLASH_ID_DB.
+
+    На ключ (первые 4 байта ID) собираются все варианты строк: основная
+    запись получает part number, тип ячейки, ёмкость (если выводится из
+    part number) и поколение из описания; остальные варианты — в поле
+    possible («Possible Flash Part-Number»), полный ID — в mapping
+    («Flash ID mapping table», канал 0). Ручные записи и записи из
+    патчей не перезаписываются.
+    """
+    groups = {}
+    for line in SMI_FLASH_SUPPORT_LIST.splitlines():
+        m = _SMI_LINE_RE.match(line)
+        if not m:
+            continue
+        fid = m.group("fid").upper()
+        if len(fid) < 8:
+            continue
+        groups.setdefault(fid[:4], []).append(
+            (m.group("part").strip(), fid, m.group("desc").strip()))
+    added = 0
+    for key, items in groups.items():
+        if key in FLASH_ID_DB:
+            continue
+        items.sort(key=lambda it: (bool(_smi_cell_from_desc(it[2])),
+                                   bool(_smi_capacity_from_part(it[0]))),
+                   reverse=True)
+        part0, fid0, desc0 = items[0]
+        spaced = re.findall(r"[0-9A-Fa-f]{2}", fid0)
+        mce = re.search(r"\*(\d)B\b", desc0)
+        rec = {
+            "maker": SMI_MAKER_BY_BYTE.get(key[:2], f"ID {key[:2]}"),
+            "part": part0,
+            "cell": _smi_cell_from_desc(desc0) or "",
+            "layout": f"SMI support list — {desc0}",
+            "capacity": _smi_capacity_from_part(part0),
+            "ce_count": int(mce.group(1)) if mce else 1,
+            "source": "SMI support list",
+            "mapping": [(" ".join(spaced[:4]),
+                         " ".join(spaced[4:]) or "—")],
+        }
+        if len(items) > 1:
+            rec["possible"] = [(p, d) for p, _f, d in items]
+        FLASH_ID_DB[key] = rec
+        added += 1
+    return added
+
+FLASH_IDS_FROM_SMI = merge_smi_support_list()
+
 
 DEFAULT_DATABASE = {
     "vendors": {
@@ -744,11 +1490,20 @@ def decode_flash_id(fid_bytes, nand_db):
     fid_key = "".join(f"{b:02X}" for b in fid_bytes[:4])
 
     known = FLASH_ID_DB.get(fid_key)
+    if not known and len(fid_bytes) >= 6:
+        # запасной поиск по полному (до 6 байт) ID — так хранятся записи,
+        # приходящие с патчами обновлений
+        known = FLASH_ID_DB.get("".join(f"{b:02X}" for b in fid_bytes[:6]))
     if known:
         part = known.get("part", "")
         part_str = f" - {part}" if part else ""
-        line = (f"{fid_key} - {known['maker']}{part_str} - {known['layout']} "
-                f"[{known['cell']}] -> Total Capacity = {known['capacity']}")
+        cell = known.get("cell") or ""
+        cell_str = cell or "не указано"
+        cap = known.get("capacity") or ""
+        line = f"{fid_key} - {known['maker']}{part_str}"
+        if known.get("layout"):
+            line += f" - {known['layout']}"
+        line += f" [{cell_str}]"
         calc = None
         if known.get("die_gbit"):
             calc = compute_capacity_str(known["die_gbit"], known.get("ce_count", 1))
@@ -756,9 +1511,12 @@ def decode_flash_id(fid_bytes, nand_db):
             calc = (f"{known['die_gb'] * known.get('ce_count', 1)}GB "
                     f"(расчёт: кристалл × {known.get('ce_count', 1)} CE)")
         if calc:
-            line += f" | {calc}"
+            line += f" -> Total Capacity = {cap} | {calc}" if cap else f" -> Total Capacity = {calc}"
+        elif cap:
+            line += f" -> Total Capacity = {cap}"
         return {"from_db": True, "fid_hex": fid_hex, "maker": known["maker"],
-                "cell_type": known["cell"], "density": known["capacity"],
+                "cell_type": cell or "NAND",
+                "density": cap or (calc or "не определён"),
                 "fl_line": line}
 
     cell_byte = fid_bytes[2] if len(fid_bytes) > 2 else 0
@@ -848,6 +1606,8 @@ def looks_like_alcor_config(raw):
 def find_flash_in_dump(raw, nand_db):
     if not raw:
         return None, None
+    if raw[:4] in (b"USBC", b"USBS"):
+        return None, None  # служебный SCSI-пакет (CBW/CSW), не Flash ID
     if looks_like_alcor_config(raw):
         return None, None
     for off in range(0, min(len(raw) - 8, 256)):
@@ -1758,10 +2518,16 @@ VENDOR_CDB_POOL = [
     ("Phison #1", [0x06, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0, 0x10)),
     ("Phison #2", [0x06, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02], (0, 0x10)),
     ("Phison #3", [0x06, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0, 0x10)),
-    # SMI: семейство 0xF0 с подкомандами.
+    # SMI: семейство 0xF0 с подкомандами + альтернативные семейства инфо-команд
+    # (рабочая прошивка W1116V3 отвечает на инфо-команды охотнее, чем Boot-режим).
     ("SMI #1", [0xF0, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0,)),
     ("SMI #2", [0xF0, 0x21, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0,)),
     ("SMI #3", [0xF0, 0x25, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0,)),
+    ("SMI #4", [0xF0, 0x22, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0,)),
+    ("SMI #5", [0xF0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0,)),
+    ("SMI #6", [0xE0, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0,)),
+    ("SMI #7", [0xE1, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0,)),
+    ("SMI #8", [0xCF, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0,)),
     # Alcor: 0x06 с подкомандами 00/02/03.
     ("Alcor #1", [0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00], (0,)),
     ("Alcor #2", [0x06, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00], (0,)),
@@ -1791,6 +2557,12 @@ VENDOR_CDB_POOL = [
     ("Innostor #2", [0x9A, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0,)),
     ("Innostor #3", [0xE0, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0,)),
     ("Innostor #4", [0xF8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0,)),
+    ("Innostor #5", [0xE1, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0,)),
+    ("Innostor #6", [0xEC, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0,)),
+    ("Innostor #7", [0xF0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0,)),
+    ("Innostor #8", [0xCF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0,)),
+    ("Innostor #9", [0xF8, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0,)),
+    ("Innostor #10", [0xF8, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01], (0,)),
     ("USBest #1", [0x13, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00], (0,)),
     ("Skymedi #1", [0x0D, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00], (0,)),
     ("FirstChip #1", [0xCF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00], (0,)),
@@ -1815,6 +2587,9 @@ def score_response(raw, nand_db, offsets):
     if not raw:
         return 0, None, None, None
     if all(b == 0x00 for b in raw) or all(b == 0xFF for b in raw):
+        return 0, None, None, None
+    if raw[:4] in (b"USBC", b"USBS"):
+        # сигнатура служебного SCSI-пакета (CBW/CSW) — это не Flash ID
         return 0, None, None, None
     score = 1
     chip = None
@@ -1907,14 +2682,19 @@ def probe_full_sweep(handle, nand_db, cancel_event=None, progress_cb=None, log_c
     # Для Alcor-семейства перебираем и малые подкоманды — там живут
     # регистры состояния и ответы MP-режима.
     subs_alcor = (0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x20)
-    total_cmds = sum(len(subs_alcor) if op in (0x06, 0x9A) else len(subs_default)
+    # Семейство Innostor: подкоманда 0x01 может отдавать инфо-страницу.
+    subs_inno = (0x00, 0x01, 0x20)
+    total_cmds = sum(len(subs_alcor) if op in (0x06, 0x9A)
+                     else (len(subs_inno) if op in (0xE0, 0xEC, 0xF0, 0xF8)
+                           else len(subs_default))
                      for op in FULL_SWEEP_OPCODES)
     done = 0
     best = {"score": 0, "chip": None, "flash": None, "raw": None, "src": None}
     for op in FULL_SWEEP_OPCODES:
         if cancel_event is not None and cancel_event.is_set():
             break
-        for sub in (subs_alcor if op in (0x06, 0x9A) else subs_default):
+        for sub in (subs_alcor if op in (0x06, 0x9A)
+                    else (subs_inno if op in (0xE0, 0xEC, 0xF0, 0xF8) else subs_default)):
             done += 1
             if progress_cb:
                 progress_cb(done * 100 / total_cmds,
@@ -3031,7 +3811,7 @@ def rescue_probe(drive_path, usb_pnpid, vid, nand_db, log_cb,
         ctypes.windll.kernel32.CloseHandle(handle)
 
 
-def query_lowlevel(drive_path, vid, nand_db, claimed_gb=None):
+def query_lowlevel(drive_path, vid, nand_db, claimed_gb=None, prefer_cmds=None):
     if not drive_path:
         return {"error": "Диск не привязан."}
     if not is_admin():
@@ -3086,6 +3866,10 @@ def query_lowlevel(drive_path, vid, nand_db, claimed_gb=None):
         elif vid == "346D":
             order.sort(key=lambda x: 0 if x[0].startswith(("FirstChip", "Захват")) else 1)
         order.sort(key=lambda x: 0 if x[0].startswith("Захват") else 1)
+        if prefer_cmds:
+            # Команды, запомненные самообучением, идут самыми первыми.
+            _pc = {str(n).upper() for n in prefer_cmds if n}
+            order.sort(key=lambda x: 0 if x[0].upper() in _pc else 1)
 
         best_score = 0
         for name, cdb, offsets in order:
@@ -3283,8 +4067,9 @@ def export_handoff_data(app):
     }
 
 
-def apply_patch_file(app, path):
-    """Применяет файл обновления: базы — сразу, код — к исходнику с бэкапом."""
+def apply_patch_file(app, path, apply_code=True):
+    """Применяет файл обновления: базы — сразу, код — к исходнику с бэкапом.
+    apply_code=False — только базы (автозагрузка патчей при старте)."""
     report = []
     try:
         with open(path, "r", encoding="utf-8") as f:
@@ -3300,7 +4085,11 @@ def apply_patch_file(app, path):
                 "файл повреждён или подменён, применение отменено"]
     if patch.get("kind") != "modern_chipgenius_patch":
         return ["это не файл обновления Modern ChipGenius (нет kind=modern_chipgenius_patch)"]
-    if patch.get("format", 0) > PATCH_FORMAT:
+    try:
+        _fmt = int(patch.get("format", 0))
+    except (TypeError, ValueError):
+        _fmt = 0
+    if _fmt > PATCH_FORMAT:
         return [f"формат патча {patch.get('format')} новее поддерживаемого ({PATCH_FORMAT}) — "
                 "сначала обновите программу"]
     report.append(f"патч для версии: {patch.get('target_version', 'любая')}, "
@@ -3335,6 +4124,9 @@ def apply_patch_file(app, path):
                 report.append(f"{name}: обновлено {added}")
 
     code_patches = patch.get("code_patches") or []
+    if not apply_code:
+        report.append("кодовые правки пропущены: автозагрузка применяет только базы")
+        return report
     if not code_patches:
         return report
     if getattr(sys, "frozen", False):
@@ -3394,6 +4186,10 @@ class ModernChipGenius:
         self.root.geometry("1200x900")
         self.root.minsize(1000, 700)
         self.db = self.load_db()
+        try:
+            self.auto_load_patches()
+        except Exception:
+            pass
         self.devices = []
         self.watch_queue = queue.Queue()
         self.scanning = False
@@ -3487,8 +4283,9 @@ class ModernChipGenius:
             self.update_db_online(silent=True)
 
     def update_db_online(self, silent=False):
-        if hasattr(self, "btn_upd"):
-            self.btn_upd.config(state=tk.DISABLED, text="Загрузка...")
+        btn_upd = self.btn_map.get("Обновить базу")
+        if btn_upd is not None:
+            btn_upd.config(state=tk.DISABLED, text="Загрузка...")
         threading.Thread(target=self._download_worker, args=(silent,), daemon=True).start()
 
     def _download_worker(self, silent):
@@ -3546,8 +4343,9 @@ class ModernChipGenius:
         self.root.after(0, lambda: self._update_done(report, silent))
 
     def _update_done(self, report, silent):
-        if hasattr(self, "btn_upd"):
-            self.btn_upd.config(state=tk.NORMAL, text="Обновить базу")
+        btn_upd = self.btn_map.get("Обновить базу")
+        if btn_upd is not None:
+            btn_upd.config(state=tk.NORMAL, text="Обновить базу")
         self.refresh_db_status()
         self.safe_scan()
         if silent:
@@ -4325,6 +5123,127 @@ class ModernChipGenius:
 
     # ---------- Запомнить/забыть устройство ----------
 
+    def _learned_cmds(self, vid):
+        """Имена вендорных команд, запомненные самообучением для этого VID."""
+        out = []
+        try:
+            _v = (vid or "").upper()
+            for _k, rec in (self.db.get("learned") or {}).items():
+                if not isinstance(rec, dict):
+                    continue
+                _vp = (rec.get("vidpid") or "").upper()
+                if _vp.split(":")[0] == _v and rec.get("cmd_name"):
+                    out.append(rec["cmd_name"])
+        except Exception:
+            pass
+        return out
+
+    def auto_learn(self, dev, source="авто"):
+        """Самообучение с валидацией: найденный Flash ID сверяется с реальным
+        объёмом устройства и только потом записывается в базу «learned».
+        Мусорные/служебные ответы контроллера в базу не попадают."""
+        ll = dev.get("ll") or {}
+        flash = ll.get("flash")
+        if not flash or not flash.get("fid_hex"):
+            return
+        vid, pid = dev.get("vid", ""), dev.get("pid", "")
+        if not vid or not pid:
+            return
+        key = f"{vid}:{pid}"
+        serial = dev.get("serial", "")
+        store_key = serial if serial not in ("Нет", "Системный ID", "") else key
+        learned = self.db.setdefault("learned", {})
+        rec = learned.get(store_key) or {}
+        if rec.get("flash_id") and not rec.get("auto"):
+            dev["learned"] = rec
+            return  # ручная запись («Запомнить устройство»/патч) — главнее, не трогаем
+        fid = (flash.get("fid_hex") or "").replace(" ", "").upper()
+        # --- валидация кандидата ---
+        cap_gb = _parse_capacity_gb(flash.get("density") or "")
+        real = ll.get("real_gb")
+        ok, why = True, ""
+        if cap_gb is not None and cap_gb < 1:
+            ok, why = False, (f"объём по ID {cap_gb:g} GB — меньше 1 GB: "
+                              "в ответе служебный мусор, а не Flash ID")
+        elif cap_gb is not None and real:
+            ratio = cap_gb / float(real)
+            if ratio > 1.7 or ratio < 0.55:
+                ok, why = False, (f"объём по ID {cap_gb:g} GB не сходится "
+                                  f"с реальным {real:g} GB")
+        elif cap_gb is None:
+            ok, why = False, "объём по ID не распознан"
+        elif not real:
+            ok, why = False, ("реальный объём устройства неизвестен — автообучение "
+                              "не делается; используйте MP-утилиту и «Запомнить "
+                              "устройство» для ручной записи")
+        if not ok:
+            self.journal_write(f"Самообучение ({source}): Flash ID {fid} ОТКЛОНЁН — "
+                               f"{why}; база не испорчена (можно запомнить вручную)")
+            return
+        cmd_name = ""
+        m = re.search(r"«(.+?)»", ll.get("probe") or "")
+        if m:
+            cmd_name = m.group(1)
+        new_rec = {
+            "vidpid": key,
+            "controller_vendor": rec.get("controller_vendor") or "",
+            "controller_part": rec.get("controller_part") or ll.get("chip") or "",
+            "fw": rec.get("fw") or "",
+            "flash_id": fid,
+            "flash_line": flash.get("fl_line", ""),
+            "cmd_name": cmd_name,
+            "auto": True,
+        }
+        learned.pop(key, None)
+        learned[store_key] = new_rec
+        self.save_db(self.db)
+        dev["learned"] = new_rec
+        cap_note = (f", объём сходится: {cap_gb:g} GB против {real:g} GB"
+                    if cap_gb is not None and real else "")
+        self.journal_write(f"Самообучение ({source}): Flash ID {fid} "
+                           f"запомнен для «{store_key}»{cap_note} — "
+                           "в следующий раз подставится сразу")
+
+    def auto_load_patches(self):
+        """Автозагрузка всех flash_patch_*.json из папки программы при старте:
+        сохранённые патчи (включая IS917) работают без кнопки «Загрузить обновление»."""
+        # --- самоочистка: мусорные автозаписи от старых версий удаляются ---
+        try:
+            learned = self.db.get("learned") or {}
+            removed = []
+            for k, rec in list(learned.items()):
+                if not isinstance(rec, dict) or not rec.get("auto"):
+                    continue
+                fid = (rec.get("flash_id") or "").upper()
+                fl = rec.get("flash_line") or ""
+                cap = _parse_capacity_gb(fl)
+                garbage = (fid[:8] in ("010000AB", "01000200")
+                           or "блоков/кристалл 1)" in fl
+                           or (cap is not None and cap < 1))
+                if garbage:
+                    del learned[k]
+                    removed.append(k)
+            if removed:
+                self.save_db(self.db)
+                self.journal_write(
+                    "Самоочистка базы: удалены мусорные автозаписи от старых "
+                    "версий: " + ", ".join(removed))
+        except Exception:
+            pass
+        try:
+            import glob
+            files = sorted(glob.glob(os.path.join(get_app_dir(), "flash_patch_*.json")))
+        except Exception:
+            return
+        for path in files:
+            try:
+                report = apply_patch_file(self, path, apply_code=False)
+            except Exception as e:
+                self.journal_write(f"Автопатч {os.path.basename(path)}: ошибка {e}")
+                continue
+            merged = next((r for r in report if r.startswith("базы:")), "")
+            self.journal_write(f"Автопатч {os.path.basename(path)}: {merged or 'изменений нет'}")
+
     def learn_device(self):
         sel = self.tree.selection()
         if not sel:
@@ -4679,6 +5598,10 @@ class ModernChipGenius:
                     f = found["flash"]
                     dev.setdefault("ll", {})["flash"] = f
                     try:
+                        self.auto_learn(dev, "Flash ID")
+                    except Exception:
+                        pass
+                    try:
                         self.save_snapshot(dev, "flash id")
                     except Exception:
                         pass
@@ -4748,6 +5671,10 @@ class ModernChipGenius:
                 dev["ll"]["chip"] = best["chip"]
             if best.get("flash"):
                 dev["ll"]["flash"] = best["flash"]
+            try:
+                self.auto_learn(dev, "Полный опрос")
+            except Exception:
+                pass
 
             def done():
                 self.journal_write("Полный опрос завершён — отчёт обновлён.")
@@ -5070,9 +5997,14 @@ class ModernChipGenius:
                 try:
                     dev["ll"] = query_lowlevel(disk["id"], vid,
                                                self.db.get("nand_vendors", {}),
-                                               claimed_gb=disk.get("gb"))
+                                               claimed_gb=disk.get("gb"),
+                                               prefer_cmds=self._learned_cmds(vid))
                 except Exception as e:
                     dev["ll"] = {"error": f"низкоуровневый опрос не прошёл: {e}"}
+                try:
+                    self.auto_learn(dev, "фоновый опрос")
+                except Exception:
+                    pass
                 try:
                     dev["vol_diag"] = diagnose_volume(disk["id"])
                 except Exception:
@@ -5270,6 +6202,8 @@ class ModernChipGenius:
 
         if flash_line:
             lines.append(f"Flash ID code      : {flash_line}")
+            if learned.get("auto"):
+                lines.append("Источник ID       : самообучение (запомнено автоматически)")
             if ll.get("flash") and ll["flash"].get("from_db") is False:
                 lines.append("Надёжность ID      : ID НЕ ИЗ БАЗЫ — предварительная расшифровка "
                              "(не совпадает с базой известных чипов)")
@@ -5289,6 +6223,10 @@ class ModernChipGenius:
             lines.append(f"Flash ID code      : {ll['error']}")
         else:
             lines.append("Flash ID code      : не определён")
+            lines.append("  Контроллер отвечает, но вендорных команд Flash ID пока не знает.")
+            lines.append("  Пути: 1) «Полный опрос» — переберёт все семейства команд, найденный ID")
+            lines.append("  запомнится автоматически и в следующий раз подставится сразу;")
+            lines.append("  2) MP-утилита производителя, затем «Запомнить устройство» — ID станет постоянным.")
 
         if ll.get("real_gb") is not None:
             lines.append(f"Реальный объём     : {ll['real_gb']} GB (по READ CAPACITY)")
