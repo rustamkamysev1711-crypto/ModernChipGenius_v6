@@ -118,7 +118,7 @@ REMOTE_PATCH_URL = (
     "https://raw.githubusercontent.com/rustamkamyshev1711-crypto/"
     "ModernChipGenius_v6/main/patch.json"
 )
-APP_VERSION = "8.61"
+APP_VERSION = "8.62"
 THEME_FILE = os.path.join(get_app_dir(), "theme.json")
 MARKING_IMAGE_URL = "https://www.bestfree.ru/article/device/FlashRepair_11_small.png"
 MARKING_IMAGE_PATH = os.path.join(get_app_dir(), "markings", "flash_repair.png")
