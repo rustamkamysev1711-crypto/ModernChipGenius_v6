@@ -6866,8 +6866,8 @@ class ModernChipGenius:
         frame = ttk.Frame(win, padding=(8, 6))
         frame.pack(fill=tk.BOTH, expand=True)
         txt = scrolledtext.ScrolledText(frame, wrap=tk.WORD,
-                                        bg="#101010", fg=FG_GREEN,
-                                        insertbackground=FG_GREEN)
+                                        bg="#101010", fg="#7dff7d",
+                                        insertbackground="#7dff7d")
         try:
             txt.configure(font=("Consolas", 10))
         except Exception:
@@ -6896,6 +6896,20 @@ class ModernChipGenius:
                 get_app_dir(), "Modern_ChipGenius*инструкция*.pdf")))
             candidates.extend(glob.glob(os.path.join(
                 downloads, "Modern_ChipGenius*инструкция*.pdf")))
+            docs = os.path.join(os.path.expanduser("~"), "Documents")
+            desk = os.path.join(os.path.expanduser("~"), "Desktop")
+            for base in (docs, desk, os.getcwd()):
+                candidates.extend(glob.glob(os.path.join(
+                    base, "Modern_ChipGenius*инструкция*.pdf")))
+            # подпапки «Загрузок» (например, распакованный архив сборки)
+            try:
+                for sub in os.listdir(downloads):
+                    subpath = os.path.join(downloads, sub)
+                    if os.path.isdir(subpath):
+                        candidates.extend(glob.glob(os.path.join(
+                            subpath, "Modern_ChipGenius*инструкция*.pdf")))
+            except Exception:
+                pass
         except Exception:
             pass
         for path in candidates:
