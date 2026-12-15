@@ -109,14 +109,14 @@ LOG_FILENAME = os.path.join(get_app_dir(), "chipgenius_log.txt")
 USB_IDS_URL = "https://usb-ids.gowdy.us/usb.ids"
 REMOTE_DB_URL = (
     "https://raw.githubusercontent.com/rustamkamyshev1711-crypto/"
-    "ModernChipGenius_v6/main/controllers.json"
+    "ModernChipGenius_v8.62/main/controllers.json"
 )
 UPDATE_INTERVAL_DAYS = 7
 HANDOFF_UPLOAD_URL = "https://0x0.st"
 BESTFREE_REPAIR_URL = "https://www.bestfree.ru/article/device/flash-repair.php"
 REMOTE_PATCH_URL = (
     "https://raw.githubusercontent.com/rustamkamyshev1711-crypto/"
-    "ModernChipGenius_v6/main/patch.json"
+    "ModernChipGenius_v8.62/main/patch.json"
 )
 APP_VERSION = "8.62"
 THEME_FILE = os.path.join(get_app_dir(), "theme.json")
