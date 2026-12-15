@@ -17,6 +17,5 @@ jobs:
       - run: pyinstaller --noconsole --onefile --name="ModernChipGenius_v8.62" chip_genius.py
       - uses: actions/upload-artifact@v4
         with:
-        name: ModernChipGenius-v8.62-Windows-x64
-        path: dist/ModernChipGenius_v8.62.exe
-
+          name: ModernChipGenius-v8.62-Windows-x64
+          path: dist/ModernChipGenius_v8.62.exe
